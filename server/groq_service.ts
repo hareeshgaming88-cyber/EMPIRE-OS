@@ -1,5 +1,6 @@
 // File: server/groq_service.ts
 import { eventBusService, LogLevel } from "./event_bus_service";
+import { aiProviderManager } from "../core/ai_provider_manager";
 
 export interface GroqChatMessage {
   role: "system" | "user" | "assistant";
@@ -26,15 +27,9 @@ export interface GroqDispatchResult {
 
 export class GroqService {
   private static instance: GroqService;
-  private apiKey: string;
-  private model: string;
-  private endpoint: string;
+  private model: string = "gemini-3.5-flash-lite";
 
-  private constructor() {
-    this.apiKey = process.env.GROQ_API_KEY || "";
-    this.model = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
-    this.endpoint = "https://api.groq.com/openai/v1/chat/completions";
-  }
+  private constructor() {}
 
   public static getInstance(): GroqService {
     if (!GroqService.instance) {
@@ -43,21 +38,17 @@ export class GroqService {
     return GroqService.instance;
   }
 
-  private getApiKey(): string {
-    return process.env.GROQ_API_KEY || this.apiKey || "";
-  }
-
   public isConfigured(): boolean {
-    const key = this.getApiKey();
-    return !!key && key.trim().length > 10 && key !== "MY_GROQ_API_KEY";
+    // Unified onto built-in free Gemini Flash — no GROQ_API_KEY required
+    return aiProviderManager.isGeminiConfigured();
   }
 
   public getModel(): string {
-    return process.env.GROQ_MODEL || this.model;
+    return this.model;
   }
 
   /**
-   * Pure completion interface for AI provider routing (no EventBus side effects, no simulated fallback)
+   * Pure completion interface routed directly to built-in free Gemini Flash
    */
   public async completePrompt(params: {
     prompt: string;
@@ -66,111 +57,38 @@ export class GroqService {
     maxTokens?: number;
     timeoutMs?: number;
   }): Promise<{ text: string; model: string; tokensGenerated: number; latencyMs: number }> {
-    if (!this.isConfigured()) {
-      throw new Error("Groq API key is not configured");
+    const res = await aiProviderManager.executeInference({
+      prompt: params.prompt,
+      systemPrompt: params.systemPrompt,
+      temperature: params.temperature,
+      maxTokens: params.maxTokens,
+    });
+    if (!res.available || !res.text.trim()) {
+      throw new Error(res.error || "Gemini Flash unavailable");
     }
-
-    const startTime = Date.now();
-    const model = this.getModel();
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), params.timeoutMs ?? 8000);
-
-    try {
-      const messages: GroqChatMessage[] = [];
-      if (params.systemPrompt) {
-        messages.push({ role: "system", content: params.systemPrompt });
-      }
-      messages.push({ role: "user", content: params.prompt });
-
-      const res = await fetch(this.endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${this.getApiKey()}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: params.temperature ?? 0.3,
-          max_tokens: params.maxTokens ?? 1024,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
-        throw new Error(`Groq API HTTP ${res.status}: ${errBody.slice(0, 160)}`);
-      }
-
-      const data = await res.json();
-      const text = (data.choices?.[0]?.message?.content || "").trim();
-      if (!text) {
-        throw new Error("Groq API returned empty completion");
-      }
-
-      return {
-        text,
-        model,
-        tokensGenerated: data.usage?.completion_tokens || Math.max(1, Math.ceil(text.length / 4)),
-        latencyMs: Date.now() - startTime,
-      };
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    return {
+      text: res.text,
+      model: res.model,
+      tokensGenerated: res.tokensGenerated,
+      latencyMs: res.latencyMs,
+    };
   }
 
   /**
-   * Conversational chat interface via Groq LPU endpoint
+   * Conversational chat interface routed to built-in free Gemini Flash
    */
   public async chat(
     prompt: string,
-    history: Array<{ role: string; content: string }> = []
+    _history: Array<{ role: string; content: string }> = []
   ): Promise<string> {
-    if (!this.isConfigured()) {
-      return "";
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
-    try {
-      const messages: any[] = [
-        {
-          role: "system",
-          content: `You are the Empire OS AI Assistant powered by Groq LPU. You combine high-speed conversational fluency with deep technical mastery and operating system orchestration. Speak fluidly, directly, and personably using Markdown.`,
-        },
-        ...history.slice(-6).map((h) => ({
-          role: h.role === "user" ? "user" : "assistant",
-          content: h.content,
-        })),
-        { role: "user", content: prompt },
-      ];
-
-      const res = await fetch(this.endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${this.getApiKey()}`,
-        },
-        body: JSON.stringify({
-          model: this.getModel(),
-          messages,
-          temperature: 0.7,
-          max_tokens: 600,
-        }),
-        signal: controller.signal,
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        return data.choices?.[0]?.message?.content || "";
-      }
-    } catch (err) {
-      console.warn("[GroqService] Groq chat call failed:", err);
-    } finally {
-      clearTimeout(timeoutId);
-    }
-    return "";
+    const res = await aiProviderManager.executeInference({
+      prompt,
+      systemPrompt:
+        "You are the Empire OS AI Assistant powered by built-in free Gemini Flash. Speak fluidly, directly, and personably using Markdown.",
+      temperature: 0.7,
+      maxTokens: 600,
+    });
+    return res.available ? res.text : "";
   }
 
   public async processInstruction(
@@ -178,7 +96,7 @@ export class GroqService {
     forcedModule?: "game_engine" | "mobile_simulator" | "arch_studio_3d" | "project_agent" | "netsec"
   ): Promise<GroqDispatchResult> {
     const startTime = Date.now();
-    const executionId = `groq-exec-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const executionId = `gemini-exec-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
     // 1. Determine target module & tactical action
     const dispatchTarget = this.determineTargetModule(instruction, forcedModule);
@@ -187,48 +105,26 @@ export class GroqService {
     let source: "GROQ_API_LPU" | "GROQ_LPU_TURBO_FALLBACK" = "GROQ_LPU_TURBO_FALLBACK";
     let tokens = 0;
 
-    // 2. Call Groq Cloud API if configured
-    if (this.isConfigured()) {
+    // 2. Route through built-in free Gemini Flash
+    if (aiProviderManager.isGeminiConfigured()) {
       try {
-        const groqRes = await fetch(this.endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${this.getApiKey()}`,
-          },
-          body: JSON.stringify({
-            model: this.getModel(),
-            messages: [
-              {
-                role: "system",
-                content: `You are the Empire OS AI Assistant. You act as a dual-purpose conversational AI combining the natural, friendly, and fluid tone of ChatGPT and Gemini with real-time operating system control.
-
-Core capabilities:
-1. Conversational AI: Converse naturally, warmly, and helpfully. Answer questions clearly on any topic (technology, programming, general knowledge, or creative ideas) with Markdown formatting.
-2. OS Orchestration: When directives relate to Empire OS modules (Game Engine, App Builder, 3D Arch Studio, Project Task Agent, or Diagnostics), smoothly acknowledge and explain what action took place.
-
-Target module context: ${dispatchTarget.moduleName} (${dispatchTarget.action}).
-Avoid rigid robotic protocol boilerplate. Speak fluidly, directly, and personably.`,
-              },
-              { role: "user", content: instruction },
-            ],
-            temperature: 0.2,
-            max_tokens: 220,
-          }),
+        const res = await aiProviderManager.executeInference({
+          prompt: instruction,
+          systemPrompt: `You are the Empire OS AI Assistant running on Gemini Flash. Target module context: ${dispatchTarget.moduleName} (${dispatchTarget.action}). Respond clearly, warmly, and concisely in Markdown.`,
+          temperature: 0.2,
+          maxTokens: 280,
         });
-
-        if (groqRes.ok) {
-          const data = await groqRes.json();
-          aiOutput = data.choices?.[0]?.message?.content || "";
-          tokens = data.usage?.completion_tokens || Math.ceil(aiOutput.length / 4);
+        if (res.available && res.text.trim()) {
+          aiOutput = res.text;
+          tokens = res.tokensGenerated;
           source = "GROQ_API_LPU";
         }
       } catch (err) {
-        console.error("Groq API request failed, falling back to LPU Turbo simulation:", err);
+        console.warn("[GroqService/Gemini] Instruction dispatch failed, using local briefing:", err);
       }
     }
 
-    // Fallback: Ultra-fast simulated Groq LPU response (<15ms latency)
+    // Fallback briefing if Gemini Flash is momentarily unavailable
     if (!aiOutput) {
       aiOutput = this.generateLocalGroqBriefing(instruction, dispatchTarget);
       tokens = Math.ceil(aiOutput.length / 4);

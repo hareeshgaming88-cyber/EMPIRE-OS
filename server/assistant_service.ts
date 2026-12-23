@@ -2,9 +2,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { empireKernel } from "../core/empire_kernel";
 import { eventBusService, LogLevel } from "./event_bus_service";
-import { groqService } from "./groq_service";
-import { openaiService } from "./openai_service";
-import { ollamaRouter } from "./jarvis/ollama_router";
 import { memoryAgent } from "../core/agents/memory_agent";
 import { contextFirewall, memoryValidator } from "../core/security/context_firewall";
 import { repoIntelligenceService } from "../core/repo_intelligence/repo_intelligence_service";
@@ -579,31 +576,7 @@ export class AssistantService {
     });
     systemPrompt = assembled.systemInstruction;
 
-    // 1. Primary cloud provider: Groq (llama-3.3-70b-versatile) if GROQ_API_KEY is set
-    if (groqService.isConfigured()) {
-      try {
-        const groqRes = await groqService.completePrompt({
-          prompt: message,
-          systemPrompt,
-          maxTokens: 1024,
-        });
-        if (groqRes.text.trim()) {
-          memoryAgent.recordInteraction(message, groqRes.text).catch(console.error);
-          return {
-            reply: groqRes.text,
-            commandExecuted: detectedCommand || undefined,
-            latencyMs: Date.now() - startTime,
-            tokens: groqRes.tokensGenerated,
-            model: groqRes.model,
-            provider: "groq_lpu",
-          };
-        }
-      } catch (err: any) {
-        console.warn("[AssistantService] Groq call failed, falling through to Gemini:", err?.message || err);
-      }
-    }
-
-    // 2. Secondary cloud provider: Gemini (active free-tier models; generateContent preserved)
+    // Primary & only cloud provider: Built-in free Gemini Flash (generateContent preserved)
     const gemini = this.initGemini();
     if (gemini) {
       const contents: any[] = [];
@@ -627,11 +600,11 @@ export class AssistantService {
         parts: [{ text: message }],
       });
 
-      const candidateModels = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+      const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium"];
       for (const modelName of candidateModels) {
         try {
           const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("Gemini API call timed out")), 8000)
+            setTimeout(() => reject(new Error("Gemini API call timed out")), 12000)
           );
           const generatePromise = gemini.models.generateContent({
             model: modelName,
@@ -665,56 +638,7 @@ export class AssistantService {
       }
     }
 
-    // 3. Local fallback: Ollama (http://localhost:11434, default model qwen3.5:2b)
-    try {
-      const ollamaRes = await ollamaRouter.routeWorkload({
-        prompt: message,
-        systemPrompt,
-        maxTokens: 1024,
-      });
-      if (ollamaRes.success && ollamaRes.output.trim()) {
-        memoryAgent.recordInteraction(message, ollamaRes.output).catch(console.error);
-        return {
-          reply: ollamaRes.output,
-          commandExecuted: detectedCommand || undefined,
-          latencyMs: Date.now() - startTime,
-          tokens: ollamaRes.tokensGenerated,
-          model: ollamaRes.model,
-          provider: "ollama_local",
-        };
-      }
-    } catch (err: any) {
-      console.warn("[AssistantService] Ollama fallback failed:", err?.message || err);
-    }
-
-    // 4. Optional OpenAI fallback if configured
-    if (openaiService.isConfigured()) {
-      try {
-        const openaiRes = await openaiService.chat(
-          message,
-          history.map((h) => ({
-            role: h.role === "user" ? "user" : "assistant",
-            content: h.content,
-          })),
-          systemPrompt
-        );
-        if (openaiRes && openaiRes.reply.trim()) {
-          memoryAgent.recordInteraction(message, openaiRes.reply).catch(console.error);
-          return {
-            reply: openaiRes.reply,
-            commandExecuted: detectedCommand || undefined,
-            latencyMs: Date.now() - startTime,
-            tokens: openaiRes.tokens,
-            model: openaiRes.model,
-            provider: "openai",
-          };
-        }
-      } catch (err: any) {
-        console.warn("[AssistantService] OpenAI fallback failed:", err?.message || err);
-      }
-    }
-
-    // Default ultimate fallback if all primary pipelines are offline
+    // Default local dialogue fallback if Gemini Flash is unreachable
     const fallbackReply = this.generateFluidLocalResponse(message, detectedCommand, history) || "Quantix Dialogue Engine Core Active. Main connection matrix is adjusting routing parameters.";
     // Asynchronously record into persistent episodic and vector memory
     memoryAgent.recordInteraction(message, fallbackReply).catch(console.error);

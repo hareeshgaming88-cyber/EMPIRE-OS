@@ -20,7 +20,6 @@ import { wifiAuditorRunner } from "./industry/netsec/wifi_auditor_runner";
 import { runVoiceHardeningTestSuite } from "./tests/voice_hardening_suite";
 import { runKMSDefenseTestSuite } from "./tests/kms_defense_suite";
 import { assistantService } from "./server/assistant_service";
-import { openaiService } from "./server/openai_service";
 import { registerStudioRoutes } from "./server/studio_routes";
 import { registerGuardianRoutes } from "./server/guardian_routes";
 import { skillMemoryEngine } from "./core/memory/skill_memory";
@@ -117,21 +116,7 @@ export async function askEmpireAI(userPrompt: string, chatHistory: any[] = []): 
   const repoStatus = repoIntelligenceService.getStatusSummary();
   const systemInstruction = `You are the Empire OS Master Brain, a world-class Senior Software Engineer and Cyberpunk AI. Repository mounted at ${repoStatus.projectRoot} (package.json=${repoStatus.packageJsonDetected}, ${repoStatus.servicesCount} services, ${repoStatus.modulesCount} modules, ${repoStatus.totalFiles} files).`;
 
-  // 1. Primary: Groq (llama-3.3-70b-versatile) if GROQ_API_KEY is set
-  if (groqService.isConfigured()) {
-    try {
-      const groqRes = await groqService.completePrompt({
-        prompt: userPrompt,
-        systemPrompt: systemInstruction,
-        maxTokens: 1024,
-      });
-      if (groqRes.text.trim()) return groqRes.text;
-    } catch (err: any) {
-      console.warn("[askEmpireAI] Groq error, falling through to Gemini:", err?.message || err);
-    }
-  }
-
-  // 2. Secondary: Gemini (active free-tier models) if GEMINI_API_KEY is set
+  // Built-in free-tier Gemini Flash only (no GROQ_API_KEY / OPENAI_API_KEY required)
   const ai = getGeminiClient();
   if (ai) {
     const formattedHistory = Array.isArray(chatHistory)
@@ -144,11 +129,11 @@ export async function askEmpireAI(userPrompt: string, chatHistory: any[] = []): 
         })
       : [];
 
-    const models = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+    const models = ["gemini-3.5-flash-lite", "gemini-helium"];
     for (const model of models) {
       try {
         const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout for model ${model}`)), 6000)
+          setTimeout(() => reject(new Error(`Timeout for model ${model}`)), 12000)
         );
         const generatePromise = ai.models.generateContent({
           model,
@@ -166,17 +151,7 @@ export async function askEmpireAI(userPrompt: string, chatHistory: any[] = []): 
     }
   }
 
-  // 3. Final fallback: local Ollama (http://localhost:11434, model qwen3.5:2b)
-  const ollamaRes = await ollamaRouter.routeWorkload({
-    prompt: userPrompt,
-    systemPrompt: systemInstruction,
-    maxTokens: 1024,
-  });
-  if (ollamaRes.success && ollamaRes.output.trim()) {
-    return ollamaRes.output;
-  }
-
-  return `[EMPIRE OS MASTER BRAIN] Error: No configured AI provider (Groq, Gemini, or local Ollama) returned a response.`;
+  return `[EMPIRE OS MASTER BRAIN] Error: Built-in Gemini Flash did not return a response. Please try again shortly.`;
 }
 
 // In-memory Event Bus & Audit Storage
@@ -351,10 +326,11 @@ async function startServer() {
       status: "ok",
       version: "0.1.0",
       system: "Empire OS Master Brain Runtime",
-      groq_configured: groqService.isConfigured(),
+      primary_model: "gemini-3.5-flash-lite",
       gemini_configured: aiProviderManager.isGeminiConfigured(),
-      openai_configured: openaiService.isConfigured(),
-      kms_configured: aiProviderManager.isKmsSecretConfigured(),
+      extra_keys_required: false,
+      kms_configured: kmsDefenseService.isKmsConfigured(),
+      kms_mode: kmsDefenseService.isEphemeralMode() ? "local_auto" : "local_keyring",
     });
   });
 
@@ -364,27 +340,17 @@ async function startServer() {
       const kernelHealth = empireKernel.getHealthState();
       const providers = await aiProviderManager.getProvidersTelemetry();
       const mem = process.memoryUsage();
-      const activeProvider = providers.groq_lpu.configured
-        ? "groq"
-        : providers.gemini_flash.configured
-        ? "gemini"
-        : providers.ollama_local.configured
-        ? "ollama"
-        : "none";
-      const primaryModel =
-        activeProvider === "groq"
-          ? providers.groq_lpu.model
-          : activeProvider === "gemini"
-          ? providers.gemini_flash.model
-          : providers.ollama_local.model;
+      const activeProvider = providers.gemini_flash.configured ? "gemini" : "none";
+      const primaryModel = providers.gemini_flash.model;
 
       res.json({
         status: kernelHealth.lifecycleState === "RUNNING" ? "ONLINE" : kernelHealth.lifecycleState,
         latency_ms: 12,
         active_provider: activeProvider,
         primary_model: primaryModel,
+        extra_keys_required: false,
         kms_configured: kmsDefenseService.isKmsConfigured(),
-        kms_mode: kmsDefenseService.isEphemeralMode() ? "ephemeral" : "env_secret",
+        kms_mode: kmsDefenseService.isEphemeralMode() ? "local_auto" : "local_keyring",
         active_agents: 5,
         kernel: {
           lifecycleState: kernelHealth.lifecycleState,
@@ -397,22 +363,22 @@ async function startServer() {
           rss_mb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
         },
         providers: {
-          groq: providers.groq_lpu.status,
           gemini: providers.gemini_flash.status,
+          groq: providers.groq_lpu.status,
           ollama: providers.ollama_local.status,
           openai: providers.openai.status,
           claude_fable: providers.claude_fable.status,
         },
         provider_details: {
-          groq: {
-            state: providers.groq_lpu.state,
-            reason: providers.groq_lpu.reason,
-            model: providers.groq_lpu.model,
-          },
           gemini: {
             state: providers.gemini_flash.state,
             reason: providers.gemini_flash.reason,
             model: providers.gemini_flash.model,
+          },
+          groq: {
+            state: providers.groq_lpu.state,
+            reason: providers.groq_lpu.reason,
+            model: providers.groq_lpu.model,
           },
           ollama: {
             state: providers.ollama_local.state,
@@ -784,14 +750,14 @@ async function startServer() {
 
   // API: User Settings Persistence (root /data/user_settings.json, gitignored)
   const settingsFilePath = path.resolve(process.cwd(), "data", "user_settings.json");
-  const ALLOWED_PROVIDERS = new Set(["auto", "groq_lpu", "gemini_flash", "ollama_local", "openai"]);
+  const ALLOWED_PROVIDERS = new Set(["auto", "gemini_flash"]);
   const ALLOWED_THEMES = new Set(["cyberpunk", "midnight", "emerald", "stealth"]);
   const ALLOWED_LAYOUTS = new Set(["normal", "blueprint"]);
   const ALLOWED_POWER_PROFILES = new Set(["PERFORMANCE", "BALANCED", "ECO_STEALTH"]);
 
   const defaultUserSettings = {
-    provider: "auto",
-    model: "llama-3.3-70b-versatile",
+    provider: "gemini_flash",
+    model: "gemini-3.5-flash-lite",
     theme: "cyberpunk",
     voiceEnabled: true,
     hudLayout: "normal",
@@ -805,10 +771,17 @@ async function startServer() {
     try {
       if (fs.existsSync(settingsFilePath)) {
         const parsed = JSON.parse(fs.readFileSync(settingsFilePath, "utf-8"));
-        return {
+        const merged = {
           ...defaultUserSettings,
           ...(parsed && typeof parsed === "object" ? parsed : {}),
         };
+        if (!ALLOWED_PROVIDERS.has(String(merged.provider))) {
+          merged.provider = "gemini_flash";
+        }
+        if (merged.model === "llama-3.3-70b-versatile" || merged.model === "qwen3.5:2b") {
+          merged.model = "gemini-3.5-flash-lite";
+        }
+        return merged;
       }
     } catch (err: any) {
       console.warn("[Settings] Failed to read persisted settings, using defaults:", err?.message || err);
@@ -885,10 +858,9 @@ async function startServer() {
     }
   });
 
-  // API: Hybrid Console SSE Streaming Endpoint (uses Groq -> Gemini -> Ollama priority chain)
+  // API: Hybrid Console SSE Streaming Endpoint (built-in free Gemini Flash only)
   app.post("/api/console/stream", async (req, res) => {
     const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
-    const requestedProvider = typeof req.body?.preferredProvider === "string" ? req.body.preferredProvider : "auto";
 
     if (!prompt) {
       res.status(400).json({ error: "prompt is required" });
@@ -900,31 +872,14 @@ async function startServer() {
     res.setHeader("Connection", "keep-alive");
 
     try {
-      const preferredProvider =
-        requestedProvider === "groq_lpu" ||
-        requestedProvider === "gemini_flash" ||
-        requestedProvider === "ollama_local" ||
-        requestedProvider === "openai"
-          ? requestedProvider
-          : undefined;
-
       const result = await aiProviderManager.executeInference({
         prompt,
-        preferredProvider,
+        preferredProvider: "gemini_flash",
         systemPrompt: "You are the Empire OS Hybrid Console AI. Respond concisely, clearly, and technically.",
         maxTokens: 1024,
       });
 
-      const providerBadge =
-        result.available === false
-          ? "DEGRADED"
-          : result.providerUsed === "groq_lpu"
-          ? "GROQ"
-          : result.providerUsed === "gemini_flash"
-          ? "GEMINI"
-          : result.providerUsed === "ollama_local"
-          ? "OLLAMA"
-          : result.providerUsed.toUpperCase();
+      const providerBadge = result.available === false ? "DEGRADED" : "GEMINI";
 
       res.write(
         `data: ${JSON.stringify({
@@ -1781,12 +1736,12 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
   // LAYER 4: KMS & CYBER DEFENSE API ENDPOINTS
   // ==========================================
 
-  // KMS Vault & HSM Status
+  // KMS Vault & HSM Status (self-contained local key mode — no KMS_SECRET_KEY required)
   app.get("/api/defense/kms/status", (req, res) => {
     res.json({
       ...kmsDefenseService.getKMSVaultStatus(),
       kms_configured: kmsDefenseService.isKmsConfigured(),
-      kms_mode: kmsDefenseService.isEphemeralMode() ? "ephemeral" : "env_secret",
+      kms_mode: kmsDefenseService.isEphemeralMode() ? "local_auto" : "local_keyring",
     });
   });
 

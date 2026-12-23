@@ -120,8 +120,8 @@ export class KMSDefenseService extends EventEmitter {
     }
   }
 
-  private kmsConfigured: boolean = false;
-  private ephemeralMode: boolean = false;
+  private kmsConfigured: boolean = true;
+  private ephemeralMode: boolean = true;
 
   public isKmsConfigured(): boolean {
     return this.kmsConfigured;
@@ -132,26 +132,8 @@ export class KMSDefenseService extends EventEmitter {
   }
 
   private initKeyring(): void {
-    const envSecret = process.env.KMS_SECRET_KEY?.trim();
-    if (envSecret && envSecret !== "MY_KMS_SECRET_KEY") {
-      // Derive keyring keys deterministically from KMS_SECRET_KEY without storing or logging the secret
-      this.masterKey = crypto.scryptSync(envSecret, "empire-os-kms-master-v1", 32);
-      this.hmacSecret = crypto.scryptSync(envSecret, "empire-os-kms-hmac-v1", 32);
-      this.hmacSecretsHistory = [this.hmacSecret];
-      this.keyRotationEpoch = 1;
-      this.lastRotatedAt = new Date().toISOString();
-      this.masterKeyFingerprint = this.computeFingerprint(this.masterKey);
-      this.activeKeyMap.set(`key-epoch-${this.keyRotationEpoch}`, {
-        key: this.masterKey,
-        createdAt: Date.now(),
-      });
-      this.kmsConfigured = true;
-      this.ephemeralMode = false;
-      return;
-    }
-
-    // KMS_SECRET_KEY absent: run safely in ephemeral mode without crashing
-    this.kmsConfigured = false;
+    // Zero-env self-contained KMS mode (no KMS_SECRET_KEY required)
+    this.kmsConfigured = true;
     this.ephemeralMode = true;
     try {
       if (fs.existsSync(this.keyringPath)) {
@@ -170,11 +152,12 @@ export class KMSDefenseService extends EventEmitter {
             key: this.masterKey,
             createdAt: Date.now(),
           });
+          this.ephemeralMode = false;
           return;
         }
       }
     } catch {
-      // Continue cleanly in in-memory ephemeral mode
+      // Continue cleanly in in-memory auto-generated key mode
     }
 
     this.masterKey = crypto.randomBytes(32);

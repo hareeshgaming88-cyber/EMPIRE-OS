@@ -16,7 +16,7 @@ import { systemPowerMonitor, PowerState } from "../power/system_power_monitor";
 
 export const SETTINGS_STORAGE_KEY = "empire_os_settings_v1";
 
-export type SettingsProvider = "auto" | "groq_lpu" | "gemini_flash" | "ollama_local" | "openai";
+export type SettingsProvider = "auto" | "gemini_flash";
 export type SettingsTheme = "cyberpunk" | "midnight" | "emerald" | "stealth";
 export type SettingsHudLayout = "normal" | "blueprint";
 export type SettingsPowerProfile = "PERFORMANCE" | "BALANCED" | "ECO_STEALTH";
@@ -34,8 +34,8 @@ export interface UserSettings {
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
-  provider: "auto",
-  model: "llama-3.3-70b-versatile",
+  provider: "gemini_flash",
+  model: "gemini-3.5-flash-lite",
   theme: "cyberpunk",
   voiceEnabled: true,
   hudLayout: "normal",
@@ -373,19 +373,16 @@ export const NormalAppSettings: React.FC<NormalAppSettingsProps> = ({
             <div>
               <div className="text-xs font-semibold text-slate-200">Preferred Provider</div>
               <p className="text-[11px] text-slate-400">
-                Auto follows Groq → Gemini → local Ollama fallback chain.
+                Runs on built-in free Gemini Flash — no extra API keys required.
               </p>
             </div>
             <select
-              value={settings.provider}
+              value={settings.provider === "auto" ? "auto" : "gemini_flash"}
               onChange={(e) => void persistPatch({ provider: e.target.value as SettingsProvider })}
               className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-cyan-400"
             >
-              <option value="auto">Auto Priority (Groq → Gemini → Ollama)</option>
-              <option value="groq_lpu">Groq LPU (Cloud)</option>
-              <option value="gemini_flash">Google Gemini (Cloud)</option>
-              <option value="ollama_local">Local Ollama (Offline)</option>
-              <option value="openai">OpenAI (Optional)</option>
+              <option value="gemini_flash">Google Gemini Flash (Built-in Free Tier)</option>
+              <option value="auto">Auto (Gemini Flash)</option>
             </select>
           </div>
 
@@ -393,7 +390,7 @@ export const NormalAppSettings: React.FC<NormalAppSettingsProps> = ({
             <div>
               <div className="text-xs font-semibold text-slate-200">Primary Reasoning Model</div>
               <p className="text-[11px] text-slate-400">
-                Select default model preference persisted across reloads.
+                Select default free-tier Gemini Flash model persisted across reloads.
               </p>
             </div>
             <select
@@ -401,11 +398,8 @@ export const NormalAppSettings: React.FC<NormalAppSettingsProps> = ({
               onChange={(e) => void persistPatch({ model: e.target.value })}
               className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-xl px-3 py-2 focus:outline-none focus:border-cyan-400"
             >
-              <option value="llama-3.3-70b-versatile">Groq — llama-3.3-70b-versatile</option>
-              <option value="gemini-helium">Gemini — gemini-helium (Active Free-Tier)</option>
-              <option value="gemini-4-hydrogen">Gemini — gemini-4-hydrogen</option>
-              <option value="gemini-3.5-flash-lite">Gemini — gemini-3.5-flash-lite</option>
-              <option value="qwen3.5:2b">Ollama Local — qwen3.5:2b</option>
+              <option value="gemini-3.5-flash-lite">Gemini — gemini-3.5-flash-lite (Recommended Free-Tier)</option>
+              <option value="gemini-helium">Gemini — gemini-helium (Fallback)</option>
             </select>
           </div>
 

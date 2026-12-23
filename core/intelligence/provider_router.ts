@@ -13,9 +13,7 @@
  */
 
 import { GoogleGenAI } from "@google/genai";
-import { openaiService } from "../../server/openai_service";
 import { claudeFableAdapter } from "../../engine/claude_fable_adapter";
-import { ollamaRouter } from "../../server/jarvis/ollama_router";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -65,43 +63,19 @@ export class ProviderRouter {
   }
 
   /**
-   * Primary speculative router: Dispatches parallel candidate requests and takes the fastest valid response
+   * Primary router: Dispatches to built-in free Gemini Flash models
    */
   public async executeCompletion(request: CompletionRequest): Promise<CompletionResponse> {
     const startTime = Date.now();
-    const timeout = request.timeoutMs || 8000;
+    const timeout = request.timeoutMs || 12000;
     const preferred = request.preferredProvider || "auto";
 
-    // Build candidate pool honoring preferredProvider
     const candidates: Array<() => Promise<CompletionResponse>> = [];
 
     const addGemini = () => {
       if (!this.geminiClient) return;
-      candidates.push(() => this.callGemini(request, "gemini-helium", startTime));
-      candidates.push(() => this.callGemini(request, "gemini-4-hydrogen", startTime));
       candidates.push(() => this.callGemini(request, "gemini-3.5-flash-lite", startTime));
-    };
-
-    const addOpenAI = () => {
-      if (!openaiService.isConfigured()) return;
-      candidates.push(async () => {
-        const res = await openaiService.chatCompletion({
-          prompt: request.prompt,
-          systemPrompt: request.systemPrompt,
-          temperature: request.temperature,
-          maxTokens: request.maxTokens,
-        });
-        if (!res) throw new Error("OpenAI returned empty response");
-        return {
-          text: res.text,
-          provider: "openai",
-          model: res.model,
-          latencyMs: Date.now() - startTime,
-          tokensUsed: res.tokensUsed,
-          speculativeRaceWon: true,
-          available: true,
-        };
-      });
+      candidates.push(() => this.callGemini(request, "gemini-helium", startTime));
     };
 
     const addClaude = () => {
@@ -131,42 +105,12 @@ export class ProviderRouter {
       });
     };
 
-    // Real local Ollama fallback (reports honest unavailability when daemon is unreachable)
     const localFallback = async (reason?: string): Promise<CompletionResponse> => {
-      const ollamaRes = await ollamaRouter.routeWorkload({
-        prompt: request.prompt,
-        systemPrompt: request.systemPrompt,
-        temperature: request.temperature,
-        maxTokens: request.maxTokens,
-      });
-
-      if (ollamaRes.success && ollamaRes.output.trim()) {
-        let parsedJson: any = undefined;
-        if (request.responseFormat === "json") {
-          try {
-            const cleaned = ollamaRes.output.replace(/```json/gi, "").replace(/```/g, "").trim();
-            parsedJson = JSON.parse(cleaned);
-          } catch {
-            parsedJson = undefined;
-          }
-        }
-        return {
-          text: ollamaRes.output,
-          parsedJson,
-          provider: "local",
-          model: ollamaRes.model,
-          latencyMs: Date.now() - startTime,
-          tokensUsed: ollamaRes.tokensGenerated,
-          speculativeRaceWon: false,
-          available: true,
-        };
-      }
-
-      const errorDetail = reason || ollamaRes.error || "No configured AI provider available";
+      const errorDetail = reason || "Built-in Gemini Flash is temporarily unavailable";
       return {
         text: `[ProviderRouter Unavailable]: ${errorDetail}`,
-        provider: "local",
-        model: ollamaRes.model,
+        provider: "gemini",
+        model: "gemini-3.5-flash-lite",
         latencyMs: Date.now() - startTime,
         tokensUsed: 0,
         speculativeRaceWon: false,
@@ -175,24 +119,15 @@ export class ProviderRouter {
       };
     };
 
-    if (preferred === "local") {
-      return localFallback();
-    }
-
-    if (preferred === "gemini") {
-      addGemini();
-    } else if (preferred === "openai") {
-      addOpenAI();
-    } else if (preferred === "claude") {
+    if (preferred === "claude") {
       addClaude();
+      addGemini();
     } else {
       addGemini();
-      addOpenAI();
-      addClaude();
     }
 
     if (candidates.length === 0) {
-      return localFallback(`Preferred provider '${preferred}' is not configured`);
+      return localFallback("GEMINI_API_KEY is not configured in the runtime environment");
     }
 
     // Execute speculative parallel race with timeout fallback

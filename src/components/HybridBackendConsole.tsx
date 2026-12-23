@@ -379,36 +379,36 @@ export const HybridBackendConsole: React.FC<HybridBackendConsoleProps> = ({
 
   const providerCards = [
     {
-      id: "groq",
-      priority: "TIER 1",
-      name: "Groq LPU",
-      description: "Primary ultra-low latency cloud inference.",
-      detail: statusData?.provider_details?.groq || {
-        state: "OFFLINE" as const,
-        reason: isLoadingStatus ? "Checking status..." : "Not yet polled",
-        model: "llama-3.3-70b-versatile",
-      },
-    },
-    {
       id: "gemini",
-      priority: "TIER 2",
-      name: "Google Gemini",
-      description: "Secondary cloud fallback when Groq is unavailable.",
+      priority: "ACTIVE",
+      name: "Google Gemini Flash",
+      description: "Built-in free-tier AI engine — no extra API keys required.",
       detail: statusData?.provider_details?.gemini || {
         state: "OFFLINE" as const,
         reason: isLoadingStatus ? "Checking status..." : "Not yet polled",
-        model: "gemini-helium",
+        model: "gemini-3.5-flash-lite",
       },
     },
     {
-      id: "ollama",
-      priority: "TIER 3",
-      name: "Local Ollama",
-      description: "Local offline fallback at http://localhost:11434.",
-      detail: statusData?.provider_details?.ollama || {
-        state: "OFFLINE" as const,
-        reason: isLoadingStatus ? "Checking status..." : "Not yet polled",
-        model: "qwen3.5:2b",
+      id: "groq",
+      priority: "REMOVED",
+      name: "Groq LPU",
+      description: "Not required — unified on built-in Gemini Flash.",
+      detail: statusData?.provider_details?.groq || {
+        state: "STANDBY" as const,
+        reason: "No GROQ_API_KEY required",
+        model: "gemini-3.5-flash-lite",
+      },
+    },
+    {
+      id: "openai",
+      priority: "REMOVED",
+      name: "OpenAI",
+      description: "Not required — unified on built-in Gemini Flash.",
+      detail: statusData?.provider_details?.openai || {
+        state: "STANDBY" as const,
+        reason: "No OPENAI_API_KEY required",
+        model: "gemini-3.5-flash-lite",
       },
     },
   ];
@@ -427,21 +427,13 @@ export const HybridBackendConsole: React.FC<HybridBackendConsoleProps> = ({
               <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-cyan-950 text-cyan-300 border border-cyan-500/40">
                 ACTIVE: {(statusData?.active_provider || "checking").toUpperCase()}
               </span>
-              <span
-                className={`px-2 py-0.5 text-[10px] font-mono rounded border flex items-center gap-1 ${
-                  statusData?.kms_configured
-                    ? "bg-emerald-950 text-emerald-300 border-emerald-500/40"
-                    : "bg-amber-950 text-amber-300 border-amber-500/40"
-                }`}
-              >
+              <span className="px-2 py-0.5 text-[10px] font-mono rounded border flex items-center gap-1 bg-emerald-950 text-emerald-300 border-emerald-500/40">
                 <ShieldCheck className="w-3 h-3" />
-                <span>
-                  KMS: {statusData ? (statusData.kms_configured ? "ENV KEY" : "EPHEMERAL") : "..."}
-                </span>
+                <span>KMS: AUTO LOCAL</span>
               </span>
             </h3>
             <p className="text-xs font-mono text-slate-400">
-              Live status & streaming SSE console with automatic Groq → Gemini → Ollama failover.
+              Live status & streaming SSE console powered by built-in free Gemini Flash (no extra keys required).
             </p>
           </div>
         </div>
