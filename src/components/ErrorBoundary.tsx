@@ -1,9 +1,11 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
-import { AlertTriangle, RefreshCcw, ShieldAlert, Cpu, Terminal, Home } from "lucide-react";
+import { AlertTriangle, RefreshCcw, ShieldAlert, Cpu, Terminal } from "lucide-react";
+import { notifyGlobalTabCrash, notifyGlobalTabRecovery } from "../context/AppHealthContext";
 
 interface Props {
   children: ReactNode;
   fallbackTitle?: string;
+  tabKey?: string;
   onReset?: () => void;
 }
 
@@ -26,10 +28,14 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("[Empire OS Kernel Crash Guard]", error, errorInfo);
+    const key = this.props.tabKey || this.props.fallbackTitle?.toLowerCase().replace(/\s+/g, "_") || "unknown";
+    notifyGlobalTabCrash(key, error?.message || "Unhandled module crash", error?.stack);
     this.setState({ error, errorInfo });
   }
 
   private handleReset = () => {
+    const key = this.props.tabKey || this.props.fallbackTitle?.toLowerCase().replace(/\s+/g, "_") || "unknown";
+    notifyGlobalTabRecovery(key);
     this.setState({ hasError: false, error: null, errorInfo: null });
     this.props.onReset?.();
   };

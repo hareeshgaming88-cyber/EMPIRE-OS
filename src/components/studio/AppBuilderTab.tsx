@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
+import { subscribeTabActions } from "../../state/appActionBus";
 import {
   Code2,
   Eye,
@@ -143,6 +144,44 @@ export const AppBuilderTab: React.FC = () => {
     setError(null);
     setModelUsed(null);
   };
+
+  useEffect(() => {
+    return subscribeTabActions("app_builder", (payload) => {
+      if (payload.action === "reset") {
+        handleReset();
+        return;
+      }
+      const incomingPrompt = String(payload.parameters?.prompt || "").trim();
+      if (incomingPrompt && (payload.action === "set_prompt" || payload.action === "generate_app")) {
+        setPrompt(incomingPrompt);
+        if (payload.action === "generate_app") {
+          void (async () => {
+            setIsLoading(true);
+            setError(null);
+            try {
+              const res = await fetch("/api/studio/app-builder", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prompt: incomingPrompt }),
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.success) {
+                throw new Error(data?.error || `Request failed (${res.status})`);
+              }
+              setCode(String(data.code || ""));
+              setHasGenerated(true);
+              setModelUsed(data.model || "gemini-helium");
+              setPrompt("");
+            } catch (err: any) {
+              setError(err?.message || "Failed to generate app code.");
+            } finally {
+              setIsLoading(false);
+            }
+          })();
+        }
+      }
+    });
+  }, []);
 
   return (
     <div className="space-y-6">

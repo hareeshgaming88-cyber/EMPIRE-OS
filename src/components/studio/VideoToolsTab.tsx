@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
+import { subscribeTabActions } from "../../state/appActionBus";
 import {
   Upload,
   Scissors,
@@ -318,6 +319,48 @@ export const VideoToolsTab: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    return subscribeTabActions("video_tools", (payload) => {
+      if (payload.action === "set_subtitle_lang" && payload.parameters?.lang) {
+        setSubtitleLang(String(payload.parameters.lang));
+        return;
+      }
+      const topic = String(payload.parameters?.topic || "").trim();
+      if (topic && (payload.action === "set_script_topic" || payload.action === "generate_script")) {
+        setScriptTopic(topic);
+        if (payload.action === "generate_script") {
+          void (async () => {
+            setIsWritingScript(true);
+            setScriptError(null);
+            try {
+              const res = await fetch("/api/studio/video-script", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  topic,
+                  format: scriptFormat,
+                  duration: scriptDuration,
+                  tone: scriptTone,
+                }),
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.success) {
+                throw new Error(data?.error || `Script generation failed (${res.status})`);
+              }
+              setScriptResult(data.script as GeneratedScript);
+              setScriptModel(data.model || "gemini-3.5-flash-lite");
+            } catch (err: any) {
+              setScriptError(err?.message || "Failed to generate script.");
+            } finally {
+              setIsWritingScript(false);
+            }
+          })();
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scriptFormat, scriptDuration, scriptTone]);
+
   const handleWriteScript = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scriptTopic.trim() || isWritingScript) return;
@@ -436,7 +479,17 @@ export const VideoToolsTab: React.FC = () => {
                     key={vttTrackUrl}
                     kind="subtitles"
                     src={vttTrackUrl}
-                    srcLang="en"
+                    srcLang={
+                      /malayalam/i.test(subtitleLang)
+                        ? "ml"
+                        : /hindi/i.test(subtitleLang)
+                        ? "hi"
+                        : /tamil/i.test(subtitleLang)
+                        ? "ta"
+                        : /spanish/i.test(subtitleLang)
+                        ? "es"
+                        : "en"
+                    }
                     label={subtitleLang}
                     default
                   />

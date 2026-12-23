@@ -20,6 +20,7 @@ import { wifiAuditorRunner } from "./industry/netsec/wifi_auditor_runner";
 import { runVoiceHardeningTestSuite } from "./tests/voice_hardening_suite";
 import { runKMSDefenseTestSuite } from "./tests/kms_defense_suite";
 import { assistantService } from "./server/assistant_service";
+import { appHealthService } from "./server/app_health_service";
 import { registerStudioRoutes } from "./server/studio_routes";
 import { registerGuardianRoutes } from "./server/guardian_routes";
 import { skillMemoryEngine } from "./core/memory/skill_memory";
@@ -686,10 +687,45 @@ async function startServer() {
     });
   });
 
+  // API: Centralized Tab Health & Capability Monitor (real-time status for UI + Main AI)
+  app.get("/api/system/tab-health", (req, res) => {
+    try {
+      const forceProbe = req.query.refresh === "1" || req.query.refresh === "true";
+      if (forceProbe) {
+        appHealthService.probeBinaries(true);
+      }
+      const snapshot = appHealthService.getSnapshot();
+      res.json({ success: true, ...snapshot });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to inspect tab health" });
+    }
+  });
+
+  // API: Report client-side tab crashes / errors / recoveries into centralized monitor
+  app.post("/api/system/tab-health/report", (req, res) => {
+    try {
+      const { tabKey, status, message, activeTabKey } = req.body || {};
+      if (!tabKey || typeof tabKey !== "string") {
+        res.status(400).json({ success: false, error: "tabKey string is required" });
+        return;
+      }
+      const safeStatus = status === "crashed" || status === "recovered" ? status : "error";
+      appHealthService.recordClientReport({
+        tabKey,
+        status: safeStatus,
+        message: typeof message === "string" ? message : "",
+        activeTabKey: typeof activeTabKey === "string" ? activeTabKey : undefined,
+      });
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to record report" });
+    }
+  });
+
   // API: Dual-Purpose Conversational AI & System Command Assistant
   app.post("/api/assistant/chat", async (req, res) => {
     try {
-      const { message, history, activeWorkspace, forcedModule } = req.body;
+      const { message, history, activeWorkspace, forcedModule, systemHealthSnapshot } = req.body;
       if (!message || typeof message !== "string") {
         res.status(400).json({ error: "message string is required" });
         return;
@@ -699,6 +735,7 @@ async function startServer() {
         history: Array.isArray(history) ? history : [],
         activeWorkspace,
         forcedModule,
+        systemHealthSnapshot: systemHealthSnapshot && typeof systemHealthSnapshot === "object" ? systemHealthSnapshot : null,
       });
       res.json({ success: true, ...result });
     } catch (err: any) {
@@ -709,7 +746,7 @@ async function startServer() {
   // API: Direct Audio Understanding (Malayalam, English, Manglish via Gemini Flash)
   app.post("/api/assistant/audio", async (req, res) => {
     try {
-      const { audioBase64, mimeType, history, preferredLanguage, activeWorkspace } = req.body || {};
+      const { audioBase64, mimeType, history, preferredLanguage, activeWorkspace, systemHealthSnapshot } = req.body || {};
       if (!audioBase64 || typeof audioBase64 !== "string" || audioBase64.length < 32) {
         res.status(400).json({ error: "audioBase64 string is required" });
         return;
@@ -720,6 +757,7 @@ async function startServer() {
         history: Array.isArray(history) ? history : [],
         preferredLanguage,
         activeWorkspace,
+        systemHealthSnapshot: systemHealthSnapshot && typeof systemHealthSnapshot === "object" ? systemHealthSnapshot : null,
       });
       res.json({ success: true, ...result });
     } catch (err: any) {

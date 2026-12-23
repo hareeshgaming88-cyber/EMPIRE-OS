@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Gamepad2, Hexagon } from "lucide-react";
 import { NormalAppHeader } from "./components/NormalAppHeader";
 import { WorkspaceSidebar, WorkspaceKey, WORKSPACE_ITEMS } from "./components/WorkspaceSidebar";
-import { SystemGuardianHub, HubSectionKey } from "./components/SystemGuardianHub";
+import { SystemGuardianHub, HubSectionKey, AdvancedModuleKey } from "./components/SystemGuardianHub";
 import { NormalAppChat } from "./components/NormalAppChat";
 import {
   UserSettings,
@@ -21,6 +21,7 @@ import { VoiceCommandOverlay } from "./components/VoiceCommandOverlay";
 import { ConsentModal } from "./components/ConsentModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { GuardianProvider, useGuardian } from "./guardian/GuardianContext";
+import { AppHealthProvider, useAppHealth } from "./context/AppHealthContext";
 import { GuardianApprovalBanner } from "./components/guardian/GuardianApprovalBanner";
 import { systemPowerMonitor, PowerState } from "./power/system_power_monitor";
 import { MasterPlan, PlanStep, UserConsentRequest, TelemetryData } from "./types/empire";
@@ -51,11 +52,13 @@ export type EmpireTabKey =
   | "ai_studio";
 
 const AppShell: React.FC = () => {
-  const { moduleReloadKeys, openPanel, telemetryPollingEnabled } = useGuardian();
+  const { moduleReloadKeys, openPanel, isPanelOpen, telemetryPollingEnabled } = useGuardian();
+  const { setNavigationState } = useAppHealth();
 
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceKey>("ai_assistant");
   const [gameBrainTab, setGameBrainTab] = useState<"game" | "brain">("game");
   const [hubSection, setHubSection] = useState<HubSectionKey>("guardian");
+  const [hubAdvancedModule, setHubAdvancedModule] = useState<AdvancedModuleKey | null>(null);
 
   const [userSettings, setUserSettings] = useState<UserSettings>(() => loadCachedSettings());
   const [pendingChatPrompt, setPendingChatPrompt] = useState<string>("");
@@ -148,8 +151,20 @@ const AppShell: React.FC = () => {
     return () => clearInterval(timer);
   }, [telemetryPollingEnabled]);
 
-  const openSystemHub = (section: HubSectionKey = "guardian") => {
+  // Sync live active tab state into centralized AppHealthContext so Main AI always knows where the user is
+  useEffect(() => {
+    setNavigationState({
+      activeWorkspace,
+      gameBrainTab,
+      hubOpen: isPanelOpen,
+      hubSection,
+      hubAdvancedModule,
+    });
+  }, [activeWorkspace, gameBrainTab, isPanelOpen, hubSection, hubAdvancedModule, setNavigationState]);
+
+  const openSystemHub = (section: HubSectionKey = "guardian", advMod: AdvancedModuleKey | null = null) => {
     setHubSection(section);
+    setHubAdvancedModule(advMod);
     openPanel();
   };
 
@@ -187,6 +202,29 @@ const AppShell: React.FC = () => {
     }
 
     // Technical & admin routes open cleanly inside the unified System & Guardian Hub
+    const advancedSet = new Set<AdvancedModuleKey>([
+      "hud",
+      "eventbus",
+      "archmap",
+      "capabilities",
+      "security",
+      "tests",
+      "bundle",
+      "project_agent",
+      "mobile_simulator",
+      "video_studio",
+      "arch_studio_3d",
+      "ai_face",
+    ]);
+    if (key === "blueprint") {
+      openSystemHub("more", "hud");
+      return;
+    }
+    if (advancedSet.has(key as AdvancedModuleKey)) {
+      openSystemHub("more", key as AdvancedModuleKey);
+      return;
+    }
+
     const hubMap: Record<string, HubSectionKey> = {
       guardian: "guardian",
       diagnostics: "diagnostics",
@@ -200,23 +238,11 @@ const AppShell: React.FC = () => {
       wifi: "netsec",
       hybrid_backend: "api_status",
       hybrid: "api_status",
+      api_status: "api_status",
       settings: "settings",
-      hud: "more",
-      blueprint: "more",
-      security: "more",
-      eventbus: "more",
-      archmap: "more",
-      capabilities: "more",
-      tests: "more",
-      bundle: "more",
-      project_agent: "more",
-      mobile_simulator: "more",
-      video_studio: "more",
-      arch_studio_3d: "more",
-      ai_face: "more",
     };
     if (hubMap[key]) {
-      openSystemHub(hubMap[key]);
+      openSystemHub(hubMap[key], null);
     }
   };
 
@@ -337,7 +363,7 @@ const AppShell: React.FC = () => {
 
             {activeWorkspace === "app_builder" && (
               <div className="rounded-xl bg-[#1E293B] border border-[#334155] p-5 sm:p-6 lg:p-8">
-                <ErrorBoundary fallbackTitle="App Builder">
+                <ErrorBoundary tabKey="app_builder" fallbackTitle="App Builder">
                   <AppBuilderTab key={`app_builder-${moduleReloadKeys.app_builder || 0}`} />
                 </ErrorBoundary>
               </div>
@@ -345,7 +371,7 @@ const AppShell: React.FC = () => {
 
             {activeWorkspace === "design_helper" && (
               <div className="rounded-xl bg-[#1E293B] border border-[#334155] p-5 sm:p-6 lg:p-8">
-                <ErrorBoundary fallbackTitle="Design Helper">
+                <ErrorBoundary tabKey="design_helper" fallbackTitle="Design Helper">
                   <DesignHelperTab key={`design_helper-${moduleReloadKeys.design_helper || 0}`} />
                 </ErrorBoundary>
               </div>
@@ -353,7 +379,7 @@ const AppShell: React.FC = () => {
 
             {activeWorkspace === "trading_assistant" && (
               <div className="rounded-xl bg-[#1E293B] border border-[#334155] p-5 sm:p-6 lg:p-8">
-                <ErrorBoundary fallbackTitle="Trading Assistant">
+                <ErrorBoundary tabKey="trading_assistant" fallbackTitle="Trading Assistant">
                   <TradingAssistantTab
                     key={`trading_assistant-${moduleReloadKeys.trading_assistant || 0}`}
                   />
@@ -363,7 +389,7 @@ const AppShell: React.FC = () => {
 
             {activeWorkspace === "video_tools" && (
               <div className="rounded-xl bg-[#1E293B] border border-[#334155] p-5 sm:p-6 lg:p-8">
-                <ErrorBoundary fallbackTitle="Video Tools">
+                <ErrorBoundary tabKey="video_tools" fallbackTitle="Video Tools">
                   <VideoToolsTab key={`video_tools-${moduleReloadKeys.video_tools || 0}`} />
                 </ErrorBoundary>
               </div>
@@ -398,7 +424,10 @@ const AppShell: React.FC = () => {
                   </button>
                 </div>
 
-                <ErrorBoundary fallbackTitle={gameBrainTab === "game" ? "Game Engine" : "Second Brain"}>
+                <ErrorBoundary
+                  tabKey={gameBrainTab === "game" ? "game_engine" : "second_brain"}
+                  fallbackTitle={gameBrainTab === "game" ? "Game Engine" : "Second Brain"}
+                >
                   {gameBrainTab === "game" ? <GameCanvasEngine /> : <SecondBrainDashboard />}
                 </ErrorBoundary>
               </div>
@@ -411,6 +440,8 @@ const AppShell: React.FC = () => {
       <SystemGuardianHub
         activeSection={hubSection}
         onSelectSection={setHubSection}
+        activeAdvancedModule={hubAdvancedModule}
+        onSelectAdvancedModule={setHubAdvancedModule}
         onNavigateWorkspace={navigateTarget}
         onOpenVoice={() => setIsVoiceOverlayOpen(true)}
         userSettings={userSettings}
@@ -492,7 +523,9 @@ const AppShell: React.FC = () => {
 export function App() {
   return (
     <GuardianProvider>
-      <AppShell />
+      <AppHealthProvider>
+        <AppShell />
+      </AppHealthProvider>
     </GuardianProvider>
   );
 }

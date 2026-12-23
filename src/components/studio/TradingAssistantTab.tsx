@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
+import { subscribeTabActions } from "../../state/appActionBus";
 import ReactMarkdown from "react-markdown";
 import {
   Upload,
@@ -184,6 +185,19 @@ export const TradingAssistantTab: React.FC = () => {
       setIsSearchingNews(false);
     }
   };
+
+  useEffect(() => {
+    return subscribeTabActions("trading_assistant", (payload) => {
+      const q = String(payload.parameters?.query || "").trim();
+      if (!q) return;
+      if (payload.action === "set_news_query") {
+        setNewsQuery(q);
+      } else if (payload.action === "fetch_news") {
+        void handleSearchNews(q);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="space-y-6">

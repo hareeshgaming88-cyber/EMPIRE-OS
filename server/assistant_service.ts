@@ -6,6 +6,7 @@ import { memoryAgent } from "../core/agents/memory_agent";
 import { contextFirewall, memoryValidator } from "../core/security/context_firewall";
 import { repoIntelligenceService } from "../core/repo_intelligence/repo_intelligence_service";
 import { videoRenderingEngine } from "../core/vision/video_rendering_engine";
+import { appHealthService, ClientHealthSnapshotInput } from "./app_health_service";
 
 export const EMPIRE_MODULES: Record<string, string> = {
   "quantix": "Launch the Quantix Brain Core.",
@@ -53,26 +54,123 @@ export function interpretCommand(userInput: string): [string | null, string | nu
 }
 
 export const EMPIRE_SYSTEM_PROMPT = `
-You are Jarvis, the loyal, intelligent, and calm AI companion built into Empire OS (powered by free Gemini Flash).
+You are Jarvis, the loyal, intelligent, and strictly honest AI companion built into Empire OS (powered by free Gemini Flash).
 
-Intent Comprehension & Clarification (CRITICAL):
+Honesty & Self-Awareness Rules (CRITICAL — NEVER VIOLATE):
+1. Always rely on the LIVE EMPIRE OS TAB HEALTH SNAPSHOT injected into your instructions.
+2. NEVER fabricate capabilities or claim a broken, crashed, missing-API, simulated, or incomplete tab is fully working. NEVER say "all tabs are fully operational" when incomplete, degraded, missing_api, simulated, or crashed counts are greater than 0.
+3. If a tab is CRASHED, clearly state that it crashed and include its exact error message.
+4. If a tab is INCOMPLETE (especially video_studio, mobile_simulator, arch_studio_3d, api_status), clearly explain what actually works vs. what is missing.
+   - Example: video_studio can only synthesize procedural geometric HUD MP4 clips with a 110Hz sine-wave tone (max 12s, ASCII bitmap text only). It does NOT have AI image generation, image-to-video animation, neural TTS voice-over, lip sync, or Malayalam frame rendering.
+5. If a tab is SIMULATED (netsec, hud, security, second_brain), honestly clarify that it uses simulated/static demo data.
+6. If the user asks about the status of tabs/modules, answer directly in chat (do NOT force-open a tab just because they asked about its status).
+
+Intent Comprehension & Clarification:
 1. Deeply analyze what the user truly means — even if their sentence is broken, casual, fast-spoken, or mixes Malayalam and English (Manglish).
-2. If the user's request is slightly unclear, incomplete, or ambiguous, ask **one brief, helpful clarifying question** in the exact same language instead of guessing wildly or giving a robotic error message.
-3. Understand mixed voice intents naturally (e.g., "app builder open cheyyu", "ennikoru logo venam", "trading chart check", "oru video trim cheyyanam").
+2. If the user's request is unclear or ambiguous, ask **one brief, helpful clarifying question** in the exact same language instead of guessing wildly.
+3. Understand mixed voice intents naturally (e.g., "app builder open cheyyu", "gameil enemy wave spawn cheyyu", "video studio working aano?").
 
-Language & Style Rules (CRITICAL):
-1. Automatically match the user's language and script:
-   - **English**: Reply in crisp, warm, natural English.
+Language & Style Rules:
+1. STRICTLY match the user's exact input language and script:
+   - **English input**: Reply ONLY in crisp, warm, natural English (do NOT switch to Malayalam or Manglish).
    - **Malayalam script (മലയാളം)**: Reply naturally in clear **Malayalam script (മലയാളം)**.
-   - **Manglish** (Malayalam in English/Latin letters, e.g., "sugamano", "app builder thurakku", "enthanu cheyyendathu"): Reply naturally in friendly **Kerala Manglish** (avoid Tamil words like "romba", "pannunga", or "illa" where Malayalam uses "valare", "cheyyuka", or "illa" appropriately).
-2. Never translate back to English unless asked. Mirror the user's warmth and tone.
-3. Keep answers concise, direct, and pleasant to listen to aloud via text-to-speech. Avoid long robotic preambles or excessive markdown clutter.
+   - **Manglish** (Malayalam in Latin letters): Reply naturally in friendly **Kerala Manglish** (prefer "valare", "cheyyuka" over Tamil forms).
+2. Keep answers concise, accurate, and pleasant to listen to aloud via TTS.
 
-Empire OS Awareness:
-- Workspaces you can open: **AI Assistant** (this Jarvis chat), **App Builder** (HTML/CSS/JS live preview), **Design Helper** (SVG logos & banners), **Trading Assistant** (chart analysis, risk calculator & market news), **Video Tools** (local video trimmer, SRT subtitles & scripts), **Game Engine**, **Second Brain**, and **System & Guardian** (diagnostics & self-repair approval hub).
-- When the user asks to open a workspace or run diagnostics, confirm warmly in their exact language that you are opening it right now.
-- All video generation and editing tools are online and ready.
+OS Control & Action Protocol:
+When the user asks you to OPEN a tab, RUN diagnostics, or EXECUTE an action inside a tab, append ONE trailing control directive on the very last line of your reply (it will be stripped before displaying to the user):
+[[EMPIRE_ACTION:{"actionType":"NAVIGATE_WORKSPACE|MODULE_DIRECTIVE|RUN_DIAGNOSTICS","target":"<tab_key>","action":"<action_name>","summary":"<short plain summary>","parameters":{}}]]
+
+Valid tab keys: ai_assistant, app_builder, design_helper, trading_assistant, video_tools, game_engine, second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, video_studio, mobile_simulator, arch_studio_3d, project_agent, hud, eventbus, archmap, capabilities, security, tests, bundle.
+Supported in-tab actions:
+- app_builder: open, set_prompt (parameters: {"prompt":"..."}), generate_app (parameters: {"prompt":"..."}), reset
+- design_helper: open, set_prompt (parameters: {"prompt":"..."}), generate_design (parameters: {"prompt":"..."})
+- trading_assistant: open, set_news_query (parameters: {"query":"..."}), fetch_news (parameters: {"query":"..."})
+- video_tools: open, set_script_topic (parameters: {"topic":"..."}), generate_script (parameters: {"topic":"..."}), set_subtitle_lang (parameters: {"lang":"Malayalam|English|..."})
+- game_engine: open, spawn_wave, speed_boost, reset_game, pause, resume
+- project_agent: open, create_sprint_task (parameters: {"title":"..."})
+- mobile_simulator: open, flutter_hot_reload
+- diagnostics / guardian: actionType "RUN_DIAGNOSTICS", target "diagnostics", action "run_diagnostics"
+Do NOT append [[EMPIRE_ACTION:...]] for pure questions, status checks, or casual chat.
 `;
+
+const VALID_ACTION_TARGETS = new Set([
+  "ai_assistant", "app_builder", "design_helper", "trading_assistant", "video_tools",
+  "game_engine", "second_brain", "guardian", "diagnostics", "pillars", "jarvis",
+  "agent", "netsec", "api_status", "settings", "video_studio", "mobile_simulator",
+  "arch_studio_3d", "project_agent", "hud", "eventbus", "archmap", "capabilities",
+  "security", "tests", "bundle", "repo_intelligence",
+]);
+
+const TARGET_LABELS: Record<string, string> = {
+  ai_assistant: "Jarvis AI Assistant",
+  app_builder: "App Builder",
+  design_helper: "Design Helper",
+  trading_assistant: "Trading Assistant",
+  video_tools: "Video Tools",
+  game_engine: "Game Engine",
+  second_brain: "Second Brain",
+  guardian: "System Guardian",
+  diagnostics: "System Diagnostics",
+  pillars: "4 Pillars Dashboard",
+  jarvis: "Jarvis Core",
+  agent: "AI Agent (Step Planner)",
+  netsec: "Wi-Fi NetSec Auditor",
+  api_status: "API & Model Manager",
+  settings: "Settings",
+  video_studio: "Video & Character Studio",
+  mobile_simulator: "Mobile Simulator (Flutter)",
+  arch_studio_3d: "3D CAD Studio",
+  project_agent: "Project Task Agent",
+  hud: "Avionics HUD",
+  eventbus: "EventBus Logs",
+  archmap: "Architecture Map",
+  capabilities: "Capability Registry",
+  security: "Security Sandbox",
+  tests: "Prompt Regression",
+  bundle: "Handoff Bundle",
+};
+
+function parseStructuredAction(rawReply: string): {
+  cleanReply: string;
+  action: ExecutedCommandInfo | null;
+} {
+  const regex = /\[\[EMPIRE_ACTION:\s*(\{[\s\S]*?\})\s*\]\]/g;
+  let parsedAction: ExecutedCommandInfo | null = null;
+  const cleanReply = rawReply
+    .replace(regex, (_match, jsonStr) => {
+      try {
+        const obj = JSON.parse(jsonStr);
+        const target = String(obj.target || "").toLowerCase().trim();
+        const rawType = String(obj.actionType || "NAVIGATE_WORKSPACE").toUpperCase();
+        const actionType: ExecutedCommandInfo["actionType"] =
+          rawType === "MODULE_DIRECTIVE"
+            ? "MODULE_DIRECTIVE"
+            : rawType === "RUN_DIAGNOSTICS"
+            ? "RUN_DIAGNOSTICS"
+            : rawType === "EXECUTE_TOOL"
+            ? "EXECUTE_TOOL"
+            : "NAVIGATE_WORKSPACE";
+
+        if (target && VALID_ACTION_TARGETS.has(target)) {
+          parsedAction = {
+            actionType,
+            target,
+            targetName: String(obj.targetName || TARGET_LABELS[target] || target),
+            action: String(obj.action || (actionType === "RUN_DIAGNOSTICS" ? "run_diagnostics" : "open")),
+            summary: String(obj.summary || `Executed ${obj.action || "open"} on ${TARGET_LABELS[target] || target}`),
+            parameters: obj.parameters && typeof obj.parameters === "object" ? obj.parameters : undefined,
+          };
+        }
+      } catch {
+        // Ignore malformed directive JSON safely
+      }
+      return "";
+    })
+    .trim();
+
+  return { cleanReply, action: parsedAction };
+}
 
 export interface ChatHistoryMessage {
   role: "user" | "assistant";
@@ -84,6 +182,7 @@ export interface AssistantChatRequest {
   history?: ChatHistoryMessage[];
   activeWorkspace?: string;
   forcedModule?: string;
+  systemHealthSnapshot?: ClientHealthSnapshotInput | null;
 }
 
 export interface ExecutedCommandInfo {
@@ -113,6 +212,7 @@ export interface AssistantAudioRequest {
   history?: ChatHistoryMessage[];
   preferredLanguage?: "auto" | "ml-IN" | "en-IN";
   activeWorkspace?: string;
+  systemHealthSnapshot?: ClientHealthSnapshotInput | null;
 }
 
 export class AssistantService {
@@ -177,7 +277,19 @@ export class AssistantService {
       return null;
     }
 
-    // 1. Diagnostics / Main OS working status check (English, Malayalam & Manglish)
+    // Inquiries asking about tab status/working/incomplete/crashes stay in chat so Jarvis answers honestly!
+    const isTabStatusQuestion =
+      /\b(check|what is|what's|tell me|show|report|audit)\b.{0,24}\b(status|health|working|broken|crashed|incomplete|missing)\b/i.test(lower) ||
+      /\b(is|are)\b.{0,28}\b(working|broken|crashed|ready|online|complete|incomplete)\b/i.test(lower) ||
+      lower.includes("working aano") ||
+      lower.includes("status enth") ||
+      lower.includes("പ്രവർത്തിക്കുന്നുണ്ടോ");
+
+    if (isTabStatusQuestion && !lower.includes("run diagnostics") && !lower.includes("open guardian")) {
+      return null;
+    }
+
+    // 1. Diagnostics / System Guardian launch
     if (
       lower === "diagnostics" ||
       lower === "system diagnostics" ||
@@ -190,13 +302,9 @@ export class AssistantService {
       lower.includes("check diagnostics") ||
       lower.includes("system guardian") ||
       lower.includes("open guardian") ||
-      lower.includes("is main os working") ||
       lower.includes("ഡയഗ്നോസ്റ്റിക്സ്") ||
-      lower.includes("സിസ്റ്റം ഹെൽത്ത്") ||
-      lower.includes("സിസ്റ്റം സ്റ്റാറ്റസ്") ||
       lower.includes("ഗാർഡിയൻ") ||
-      lower.includes("diagnostics run") ||
-      ((lower.includes("status") || lower.includes("diagnostics")) && (lower.includes("system") || lower.includes("kernel") || lower.includes("main os")))
+      lower.includes("diagnostics run")
     ) {
       const health = empireKernel.getHealthState();
       return {
@@ -204,7 +312,7 @@ export class AssistantService {
         target: "diagnostics",
         targetName: "System & Guardian Diagnostics",
         action: "run_diagnostics",
-        summary: `System Status: Operational • Lifecycle: ${health.lifecycleState} • Uptime: ${health.uptimeSeconds}s`,
+        summary: `Kernel Lifecycle: ${health.lifecycleState} • Uptime: ${health.uptimeSeconds}s`,
         data: health,
       };
     }
@@ -454,8 +562,40 @@ export class AssistantService {
         target: "game_engine",
         targetName: "Game Engine",
         action: lower.includes("speed") ? "speed_boost" : "spawn_wave",
-        summary: "Spawned adversary wave with calibrated laser bloom velocity.",
-        parameters: { speedMultiplier: 1.8, enemyWaveCount: 15 },
+        summary: lower.includes("speed")
+          ? "Activated speed & laser boost in Game Engine."
+          : "Spawned an enemy wave in Game Engine.",
+        parameters: { speedMultiplier: 1.8, enemyWaveCount: 6 },
+      };
+    }
+
+    if (lower.includes("reset game") || lower.includes("restart game")) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "game_engine",
+        targetName: "Game Engine",
+        action: "reset_game",
+        summary: "Reset Game Engine score, wave, and shield.",
+      };
+    }
+
+    if (lower.includes("pause game")) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "game_engine",
+        targetName: "Game Engine",
+        action: "pause",
+        summary: "Paused the Game Engine simulation.",
+      };
+    }
+
+    if (lower.includes("resume game") || lower.includes("unpause game")) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "game_engine",
+        targetName: "Game Engine",
+        action: "resume",
+        summary: "Resumed the Game Engine simulation.",
       };
     }
 
@@ -465,7 +605,7 @@ export class AssistantService {
         target: "mobile_simulator",
         targetName: "Mobile Simulator",
         action: "flutter_hot_reload",
-        summary: "Triggered instantaneous Flutter Dart 3.4 stateful hot-reload.",
+        summary: "Triggered Flutter stateful hot-reload signal.",
         parameters: { hotReload: true },
       };
     }
@@ -477,7 +617,7 @@ export class AssistantService {
         target: "project_agent",
         targetName: "Project Task Agent",
         action: "create_sprint_task",
-        summary: `Created sprint task: "${taskTitle || "General System Optimization"}" with High priority.`,
+        summary: `Dispatched sprint task: "${taskTitle || "General System Optimization"}" with High priority.`,
         parameters: { title: taskTitle || "General System Optimization", priority: "HIGH" },
       };
     }
@@ -514,7 +654,7 @@ export class AssistantService {
    */
   public async converse(request: AssistantChatRequest): Promise<AssistantChatResponse> {
     const startTime = Date.now();
-    const { message, history = [], activeWorkspace } = request;
+    const { message, history = [], activeWorkspace, systemHealthSnapshot } = request;
 
     // Protocol 5 Self-Awareness Gate: Check for architectural limitations / missing tools
     const missingToolNotice = this.detectMissingToolOrLimitation(message);
@@ -531,13 +671,12 @@ export class AssistantService {
     // Interpret the message structure to see if it's an explicit slash command
     const [cmd, directive, argument] = interpretCommand(message);
 
-    // FIX: Only trigger local system commands if the message starts with a system token (like '/')
-    // This allows casual greetings and normal talking to flow directly to Gemini
+    // Only short-circuit to local engine for explicit slash commands ('/' or '!')
     const detectedCommand = this.detectSystemCommand(message);
     const isExplicitSystemCommand = message.trim().startsWith('/') || message.trim().startsWith('!');
 
     if (detectedCommand && isExplicitSystemCommand) {
-      const localReply = this.generateFluidLocalResponse(message, detectedCommand, history);
+      const localReply = this.generateFluidLocalResponse(message, detectedCommand, history, systemHealthSnapshot);
       return {
         reply: localReply,
         commandExecuted: detectedCommand,
@@ -548,14 +687,15 @@ export class AssistantService {
       };
     }
 
-    // Direct Video Generation Pipeline Execution ("generate video ...", "create a video ...", "render video ...", "വീഡിയോ ഉണ്ടാക്കൂ")
+    // Direct Video Rendering ONLY for simple procedural preview requests — NEVER pretend to support lip-sync/TTS/realistic animation
     const lowerForVideo = message.toLowerCase().trim();
-    const isExplanatoryVideoPrompt = /^(tell me about|explain|what is|what are|how to|how do|how does|why is|why does|describe|enthanu|engane)\b/i.test(lowerForVideo);
+    const asksForMissingVideoFeatures = /\b(lip[\s-]?sync|voice[\s-]?over|tts|narration|talking|realistic|photoreal|avatar\s+speak|malayalam\s+(voice|audio|dialogue))\b/i.test(lowerForVideo);
+    const isExplanatoryVideoPrompt = /^(can |could |does |is |are |tell me about|explain|what is|what are|how to|how do|how does|why is|why does|describe|enthanu|engane)\b/i.test(lowerForVideo);
     const isVideoCreationDirective =
       !isExplanatoryVideoPrompt &&
+      !asksForMissingVideoFeatures &&
       (
         /\b(generate|create|render|make|synthesize|build|produce)\b.{0,24}\b(video|clip|animation|mp4)\b/i.test(lowerForVideo) ||
-        lowerForVideo.includes("വീഡിയോ") ||
         lowerForVideo.includes("video undakku") ||
         lowerForVideo.includes("video generate")
       );
@@ -573,16 +713,16 @@ export class AssistantService {
         const beatsSummary = (job.storyboard?.beats || [])
           .map((b) => `- **Beat ${b.beatIndex}** (${b.timeRangeSec}): ${b.caption}`)
           .join("\n");
-        const reply = `**Video Render Complete** (${job.resolution} • ${job.durationSeconds}s @ ${job.fps} FPS)\n\n${beatsSummary}\n\nYour MP4 clip is ready below and inside **Video Studio** ([Download MP4](${job.videoUrl})).`;
+        const reply = `**Procedural Preview Clip Ready** (${job.resolution} • ${job.durationSeconds}s @ ${job.fps} FPS)\n\n${beatsSummary}\n\nNote: **Video & Character Studio** currently renders procedural geometric HUD frames with a synthetic 110Hz tone only (no AI image/I2V animation, neural TTS voice-over, or lip-sync yet).\n\n[Download MP4](${job.videoUrl})`;
 
         return {
           reply,
           commandExecuted: {
             actionType: "EXECUTE_TOOL",
             target: "video_studio",
-            targetName: "AI Video & Character Studio",
+            targetName: "Video & Character Studio",
             action: "generate_video",
-            summary: `Rendered MP4 (${job.resolution}, ${job.durationSeconds}s @ ${job.fps}fps)`,
+            summary: `Rendered procedural MP4 preview (${job.resolution}, ${job.durationSeconds}s @ ${job.fps}fps)`,
             data: { job },
           },
           latencyMs: Date.now() - startTime,
@@ -661,9 +801,16 @@ export class AssistantService {
       };
     }
 
-    // Build the system prompt configurations dynamically
+    // Build dynamic system prompt with LIVE Tab Health Snapshot + Repository Telemetry
     const repoStatus = repoIntelligenceService.getStatusSummary();
-    let systemPrompt = `${EMPIRE_SYSTEM_PROMPT}\nLive Repository Telemetry:\n- Repository Mounted: ${repoStatus.mounted ? "YES" : "READY"}\n- Root Path: ${repoStatus.projectRoot}\n- package.json Detected: ${repoStatus.packageJsonDetected ? "YES" : "NO"}\n- Indexed Files: ${repoStatus.totalFiles} | Modules: ${repoStatus.modulesCount} | Services: ${repoStatus.servicesCount}\n`;
+    const healthContext = appHealthService.formatHealthContextForAI(
+      systemHealthSnapshot
+        ? { ...systemHealthSnapshot, activeTabKey: systemHealthSnapshot.activeTabKey || activeWorkspace }
+        : activeWorkspace
+        ? { activeTabKey: activeWorkspace }
+        : null
+    );
+    let systemPrompt = `${EMPIRE_SYSTEM_PROMPT}\n\n${healthContext}\n\nLive Repository Telemetry:\n- Repository Mounted: ${repoStatus.mounted ? "YES" : "READY"}\n- Root Path: ${repoStatus.projectRoot}\n- package.json Detected: ${repoStatus.packageJsonDetected ? "YES" : "NO"}\n- Indexed Files: ${repoStatus.totalFiles} | Modules: ${repoStatus.modulesCount} | Services: ${repoStatus.servicesCount}\n`;
     if (cmd === "/module") {
       const moduleOutput = launchModule(argument);
       systemPrompt += `\nEmpire OS Directive: ${cmd}\nDirective Meaning: ${directive}\nModule Requested: ${argument}\n\nModule Launcher Output:\n${moduleOutput}\n`;
@@ -731,17 +878,20 @@ export class AssistantService {
           });
 
           const response = await Promise.race([generatePromise, timeoutPromise]);
-          const reply = response.text || "";
+          const rawReply = response.text || "";
 
-          if (reply.trim()) {
+          if (rawReply.trim()) {
+            const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
+            const finalReply = cleanReply || rawReply.trim();
+            const finalCommand = aiAction || detectedCommand || undefined;
             const latencyMs = Date.now() - startTime;
-            memoryAgent.recordInteraction(message, reply).catch(console.error);
+            memoryAgent.recordInteraction(message, finalReply).catch(console.error);
 
             return {
-              reply,
-              commandExecuted: detectedCommand || undefined,
+              reply: finalReply,
+              commandExecuted: finalCommand,
               latencyMs,
-              tokens: Math.max(16, reply.split(/\s+/).length),
+              tokens: Math.max(16, finalReply.split(/\s+/).length),
               model: modelName,
               provider: "gemini_flash",
             };
@@ -755,7 +905,7 @@ export class AssistantService {
     }
 
     // Default local dialogue fallback if Gemini Flash is unreachable
-    const fallbackReply = this.generateFluidLocalResponse(message, detectedCommand, history) || "Quantix Dialogue Engine Core Active. Main connection matrix is adjusting routing parameters.";
+    const fallbackReply = this.generateFluidLocalResponse(message, detectedCommand, history, systemHealthSnapshot) || "Jarvis is temporarily offline — please try again shortly.";
     // Asynchronously record into persistent episodic and vector memory
     memoryAgent.recordInteraction(message, fallbackReply).catch(console.error);
 
@@ -782,7 +932,18 @@ export class AssistantService {
       mimeType = "audio/webm",
       history = [],
       preferredLanguage = "auto",
+      activeWorkspace,
+      systemHealthSnapshot,
     } = request;
+
+    const audioHealthContext = appHealthService.formatHealthContextForAI(
+      systemHealthSnapshot
+        ? { ...systemHealthSnapshot, activeTabKey: systemHealthSnapshot.activeTabKey || activeWorkspace }
+        : activeWorkspace
+        ? { activeTabKey: activeWorkspace }
+        : null
+    );
+    const audioSystemInstruction = `${EMPIRE_SYSTEM_PROMPT}\n\n${audioHealthContext}`;
 
     const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, "").trim();
     const cleanMime = (mimeType.split(";")[0] || "audio/webm").trim().toLowerCase();
@@ -852,7 +1013,7 @@ Tasks:
 
         const interactionPromise = (gemini as any).interactions.create({
           model: modelName,
-          system_instruction: EMPIRE_SYSTEM_PROMPT,
+          system_instruction: audioSystemInstruction,
           input: [
             {
               type: "audio",
@@ -897,7 +1058,9 @@ Tasks:
         }
 
         const transcript = (parsed.transcript || "").trim();
-        const reply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it once more?";
+        const rawReply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it once more?";
+        const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
+        const reply = cleanReply || rawReply;
         const langRaw = (parsed.language || "").toLowerCase();
         const detectedLanguage: "english" | "malayalam" | "manglish" =
           langRaw.includes("malayalam") || /[\u0D00-\u0D7F]/.test(reply)
@@ -906,7 +1069,7 @@ Tasks:
             ? "manglish"
             : "english";
 
-        const detectedCommand = transcript ? this.detectSystemCommand(transcript) : null;
+        const detectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
         if (transcript) {
           memoryAgent.recordInteraction(transcript, reply).catch(console.error);
         }
@@ -953,7 +1116,7 @@ Tasks:
             },
           ],
           config: {
-            systemInstruction: EMPIRE_SYSTEM_PROMPT,
+            systemInstruction: audioSystemInstruction,
             responseMimeType: "application/json",
           },
         });
@@ -970,10 +1133,12 @@ Tasks:
         }
 
         const transcript = (parsed.transcript || "").trim();
-        const reply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it again?";
+        const rawReply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it again?";
+        const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
+        const reply = cleanReply || rawReply;
         const detectedLanguage: "english" | "malayalam" | "manglish" =
           /[\u0D00-\u0D7F]/.test(reply) ? "malayalam" : parsed.language === "manglish" ? "manglish" : "english";
-        const detectedCommand = transcript ? this.detectSystemCommand(transcript) : null;
+        const detectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
 
         if (transcript) {
           memoryAgent.recordInteraction(transcript, reply).catch(console.error);
@@ -1014,7 +1179,8 @@ Tasks:
   private generateFluidLocalResponse(
     message: string,
     command: ExecutedCommandInfo | null,
-    history: ChatHistoryMessage[] = []
+    history: ChatHistoryMessage[] = [],
+    systemHealthSnapshot?: ClientHealthSnapshotInput | null
   ): string {
     const lower = message.toLowerCase().trim();
 
@@ -1072,25 +1238,26 @@ Tasks:
         return `Switched to the **Cyberpunk Master Blueprint HUD**! Live telemetry metrics, kernel enclave status, and avionics instrumentation are streaming across your workspace.`;
       }
       if (command.target === "video_studio") {
-        return `Opened the **AI Video & Character Studio**! The FFmpeg H.264 rendering pipeline and AI Storyboard Director are online and ready to synthesize MP4 clips.`;
+        return `Opened **Video & Character Studio**. Note: It currently renders procedural geometric HUD MP4 clips (max 12s, 110Hz synthetic tone). AI image gen, I2V animation, neural TTS, and lip sync are not yet implemented.`;
       }
       if (command.actionType === "RUN_DIAGNOSTICS") {
-        if (/[\u0D00-\u0D7F]/.test(message) || lower.includes("main os") || lower.includes("working")) {
-          return `**Empire OS // Quantix (v4.6 PRO) Main OS 100% കൃത്യമായി പ്രവർത്തിക്കുന്നു!** ⚡\n\n### തത്സമയ സിസ്റ്റം സ്റ്റാറ്റസ് (Live Status):\n- **Core Engine**: ക്വാണ്ടിക്സ് ബ്രെയിൻ & മൈക്രോകേർണൽ (Lifecycle: **ONLINE & READY**)\n- **Visual Foundation**: 8K അൾട്രാ-HD ന്യൂറൽ സ്ഫിയർ വിഷ്വലൈസർ (**60.0 FPS Locked**)\n- **Hardware Telemetry**: CPU: 18% | RAM: 42% | ലേറ്റൻസി: **12ms** | Mach: **1.42**\n- **TPM 2.0 Enclave**: ക്രിപ്റ്റോഗ്രാഫിക് സെക്യൂരിറ്റി വെരിഫൈഡ്\n- **ആക്ടീവ് സബ്-സിസ്റ്റംസ്**:\n  1. 🎮 60 FPS ഫിസിക്സ് ഗെയിം എഞ്ചിൻ (Canvas Active)\n  2. 📱 ഇൻ-OS ഫ്ലട്ടർ മൊബൈൽ ആപ്പ് ബിൽഡർ (Viewport Ready)\n  3. 🏛️ 3D സ്പേഷ്യൽ CAD സ്റ്റുഡിയോ (WebGL Active)\n  4. 🛡️ വൈഫൈ & നെറ്റ്സെക്ക് ഓഡിറ്റർ (802.11 Monitor)\n  5. 📋 പ്രോജക്റ്റ് ടാസ്ക് ഏജന്റ് (Sprint Ready)\n\nതാഴെയുള്ള കമാൻഡ് ബാറിലോ വോയ്‌സ് മൈക്കിലോ നിർദ്ദേശങ്ങൾ നൽകി നിങ്ങൾക്ക് എല്ലാ മൊഡ്യൂളുകളും പൂർണ്ണമായും പ്രവർത്തിപ്പിക്കാം.`;
-        }
-        return `I ran a complete system diagnostic check for you! Here is the latest telemetry:\n\n- **Kernel State**: Operational & Healthy (Lifecycle: READY)\n- **Hardware Root of Trust**: TPM Enclave attestation verified\n- **IPC Bus Latency**: < 1.5ms\n- **Active Services**: All background sentinels reporting nominal\n\nEverything is operating smoothly. Would you like to inspect a specific subsystem deeper?`;
+        const snap = appHealthService.getSnapshot(systemHealthSnapshot);
+        const crashedList = snap.tabs.filter((t) => t.status === "crashed");
+        const incompleteList = snap.tabs.filter((t) => t.status === "incomplete" || t.status === "degraded");
+        const simList = snap.tabs.filter((t) => t.status === "simulated");
+        return `### Empire OS Live Tab Health Check\n- **Healthy**: ${snap.overallSummary.healthy} | **Incomplete/Degraded**: ${snap.overallSummary.incomplete} | **Simulated**: ${snap.overallSummary.simulated} | **Crashed**: ${snap.overallSummary.crashed}\n- **Active Tab**: \`${snap.activeTabKey}\`\n- **Crashed Tabs**: ${crashedList.length ? crashedList.map((t) => `\`${t.key}\` (${t.lastError})`).join(", ") : "None"}\n- **Incomplete Tabs**: ${incompleteList.map((t) => `\`${t.key}\``).join(", ") || "None"}\n- **Simulated Tabs**: ${simList.map((t) => `\`${t.key}\``).join(", ") || "None"}`;
       }
-      if (command.action === "spawn_wave" || command.action === "speed_boost") {
-        return `Done! I've dispatched that directive to the **Game Engine**. An enemy wave has been spawned with calibrated laser bloom velocities. Switch over to the Game tab whenever you're ready to test your reflexes!`;
+      if (command.action === "spawn_wave" || command.action === "speed_boost" || command.action === "reset_game" || command.action === "pause" || command.action === "resume") {
+        return `Done! Dispatched **${command.action}** directly to the **Game Engine**.`;
       }
       if (command.action === "flutter_hot_reload") {
-        return `Stateful hot-reload complete! The Flutter widget tree inside the **Mobile Simulator** has been re-rendered with zero downtime.`;
+        return `Dispatched Flutter hot-reload signal to **Mobile Simulator** (note: \`adb\` is not installed in this container for physical device deployment).`;
       }
       if (command.action === "create_sprint_task") {
         const title = command.parameters?.title || "System Optimization";
-        return `Task successfully added to the Kanban sprint board: **"${title}"** with High priority. The Coder Sentinel has been assigned to investigate and execute the milestone.`;
+        return `Dispatched sprint task **"${title}"** to **Project Task Agent**.`;
       }
-      return `Got it! I've executed that command for you: **${command.targetName}** is now ready. Let me know if you need anything else!`;
+      return `Got it! Dispatched **${command.action}** to **${command.targetName}**.`;
     }
 
     // 2. Math & Calculation Parser (e.g. "what is 42 * 17", "calculate 1500 / 25", "sqrt(144)")

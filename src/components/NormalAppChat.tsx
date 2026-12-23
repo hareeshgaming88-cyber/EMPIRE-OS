@@ -33,6 +33,8 @@ import {
 import { MasterBrainConsole } from "./MasterBrainConsole";
 import { MasterPlan, PlanStep, UserConsentRequest } from "../types/empire";
 import { MainAiParticleFace, AiFaceState } from "./MainAiParticleFace";
+import { useAppHealth } from "../context/AppHealthContext";
+import { dispatchTabAction } from "../state/appActionBus";
 
 export type VoiceLangMode = "auto" | "ml-IN" | "en-IN";
 
@@ -210,6 +212,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   initialPrompt,
   onClearInitialPrompt,
 }) => {
+  const { activeTabKey, getSnapshot, recordTabAction } = useAppHealth();
   const [chatMode, setChatMode] = useState<"quick_assistant" | "master_orchestrator">("quick_assistant");
   const [inputVal, setInputVal] = useState("");
   const [isProcessingLocal, setIsProcessingLocal] = useState(false);
@@ -475,18 +478,34 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
       speakText(aiMsg.id, aiMsg.text, true);
     }
 
-    if (
-      data.commandExecuted?.target &&
-      (data.commandExecuted.actionType === "NAVIGATE_WORKSPACE" ||
-        data.commandExecuted.actionType === "RUN_DIAGNOSTICS")
-    ) {
-      setIsCommandSwitching(true);
-      const navTarget = data.commandExecuted.target;
-      if (navTimerRef.current) clearTimeout(navTimerRef.current);
-      navTimerRef.current = setTimeout(() => {
-        setIsCommandSwitching(false);
-        onNavigateToModule(navTarget);
-      }, mode === "voice" ? 1100 : 700);
+    if (data.commandExecuted?.target) {
+      const cmd = data.commandExecuted;
+      const navTarget = String(cmd.target);
+      const isActionDirective =
+        cmd.actionType === "MODULE_DIRECTIVE" ||
+        (cmd.action && cmd.action !== "open" && cmd.action !== "navigate" && cmd.action !== "run_diagnostics" && cmd.action !== "generate_video");
+
+      if (isActionDirective) {
+        dispatchTabAction({
+          target: navTarget,
+          action: cmd.action,
+          parameters: cmd.parameters,
+        });
+        recordTabAction(navTarget, cmd.summary || cmd.action);
+      }
+
+      if (
+        cmd.actionType === "NAVIGATE_WORKSPACE" ||
+        cmd.actionType === "RUN_DIAGNOSTICS" ||
+        cmd.actionType === "MODULE_DIRECTIVE"
+      ) {
+        setIsCommandSwitching(true);
+        if (navTimerRef.current) clearTimeout(navTimerRef.current);
+        navTimerRef.current = setTimeout(() => {
+          setIsCommandSwitching(false);
+          onNavigateToModule(navTarget);
+        }, mode === "voice" ? 1100 : 700);
+      }
     }
   };
 
@@ -509,13 +528,15 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     setIsProcessingLocal(true);
 
     try {
+      const liveSnapshot = getSnapshot();
       const response = await fetch("/api/assistant/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: textToSend,
           history: buildHistoryPayload(),
-          activeWorkspace: "normal_chat",
+          activeWorkspace: activeTabKey,
+          systemHealthSnapshot: liveSnapshot,
         }),
       });
 
@@ -557,6 +578,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
 
     try {
       const audioBase64 = await blobToBase64(blob);
+      const liveSnapshot = getSnapshot();
       const response = await fetch("/api/assistant/audio", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -565,7 +587,8 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
           mimeType: mimeType || blob.type || "audio/webm",
           history: buildHistoryPayload(),
           preferredLanguage: voiceLang,
-          activeWorkspace: "normal_chat",
+          activeWorkspace: activeTabKey,
+          systemHealthSnapshot: liveSnapshot,
         }),
       });
 
@@ -1078,7 +1101,9 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                           </div>
                           <span className="text-[11px] text-emerald-400 flex items-center gap-1 shrink-0">
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            Opened
+                            {m.dispatchedTo.action && m.dispatchedTo.action !== "open" && m.dispatchedTo.action !== "navigate"
+                              ? `Action: ${m.dispatchedTo.action}`
+                              : "Opened"}
                           </span>
                         </div>
 

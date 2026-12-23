@@ -33,6 +33,7 @@ import {
   Gauge,
 } from "lucide-react";
 import { useGuardian, GuardianIssue } from "../guardian/GuardianContext";
+import { useAppHealth } from "../context/AppHealthContext";
 import { SystemDiagnosticsView } from "./SystemDiagnosticsView";
 import { EmpireDashboardV3 } from "./EmpireDashboardV3";
 import { JarvisCommandCenter } from "../jarvis/JarvisCommandCenter";
@@ -70,7 +71,7 @@ export type HubSectionKey =
   | "settings"
   | "more";
 
-type AdvancedModuleKey =
+export type AdvancedModuleKey =
   | "hud"
   | "eventbus"
   | "archmap"
@@ -87,6 +88,8 @@ type AdvancedModuleKey =
 interface SystemGuardianHubProps {
   activeSection: HubSectionKey;
   onSelectSection: (section: HubSectionKey) => void;
+  activeAdvancedModule?: AdvancedModuleKey | null;
+  onSelectAdvancedModule?: (mod: AdvancedModuleKey | null) => void;
   onNavigateWorkspace: (target: string) => void;
   onOpenVoice: () => void;
   userSettings: UserSettings;
@@ -145,6 +148,8 @@ const ADVANCED_MODULES: {
 export const SystemGuardianHub: React.FC<SystemGuardianHubProps> = ({
   activeSection,
   onSelectSection,
+  activeAdvancedModule,
+  onSelectAdvancedModule,
   onNavigateWorkspace,
   onOpenVoice,
   userSettings,
@@ -180,9 +185,20 @@ export const SystemGuardianHub: React.FC<SystemGuardianHubProps> = ({
     simulateTestIssue,
     clearResolvedIssues,
   } = useGuardian();
+  const {
+    tabs: trackedTabs,
+    snapshot: tabHealthSnapshot,
+    isRefreshing: isRefreshingTabHealth,
+    refreshBackendHealth,
+  } = useAppHealth();
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [advancedModule, setAdvancedModule] = useState<AdvancedModuleKey | null>(null);
+  const [internalAdvancedModule, setInternalAdvancedModule] = useState<AdvancedModuleKey | null>(null);
+  const advancedModule = activeAdvancedModule !== undefined ? activeAdvancedModule : internalAdvancedModule;
+  const setAdvancedModule = (mod: AdvancedModuleKey | null) => {
+    setInternalAdvancedModule(mod);
+    onSelectAdvancedModule?.(mod);
+  };
 
   if (!isPanelOpen) return null;
 
@@ -514,7 +530,10 @@ export const SystemGuardianHub: React.FC<SystemGuardianHubProps> = ({
 
         {/* Hub Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <ErrorBoundary fallbackTitle={`System Hub: ${activeSection}`}>
+          <ErrorBoundary
+            tabKey={activeSection === "more" && advancedModule ? advancedModule : activeSection}
+            fallbackTitle={`System Hub: ${activeSection === "more" && advancedModule ? advancedModule : activeSection}`}
+          >
             {activeSection === "guardian" && (
               <div className="space-y-6">
                 {/* Manual Diagnostic Toolbar */}
@@ -584,6 +603,61 @@ export const SystemGuardianHub: React.FC<SystemGuardianHubProps> = ({
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Centralized Live Tab Health Registry (Fed to Main AI) */}
+                <div className="rounded-xl bg-[#1E293B] border border-[#334155] p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">
+                        Live Tab & Module Health Monitor ({tabHealthSnapshot.overallSummary.total})
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        {tabHealthSnapshot.overallSummary.healthy} healthy · {tabHealthSnapshot.overallSummary.incomplete} incomplete · {tabHealthSnapshot.overallSummary.simulated} simulated · {tabHealthSnapshot.overallSummary.crashed} crashed
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void refreshBackendHealth()}
+                      disabled={isRefreshingTabHealth}
+                      className="px-3 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 border border-[#334155] text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingTabHealth ? "animate-spin" : ""}`} />
+                      <span>Refresh Status</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto pr-1">
+                    {trackedTabs.map((tab) => {
+                      const statusClass =
+                        tab.status === "crashed"
+                          ? "text-rose-400"
+                          : tab.status === "incomplete" || tab.status === "degraded" || tab.status === "missing_api"
+                          ? "text-amber-300"
+                          : tab.status === "simulated"
+                          ? "text-sky-300"
+                          : "text-emerald-400";
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => handleModuleRoute(tab.key)}
+                          className="text-left rounded-lg bg-[#0F172A] hover:bg-slate-800/80 border border-[#334155] p-3 space-y-1 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-100 truncate">
+                              {tab.label}
+                            </span>
+                            <span className={`text-[11px] font-mono shrink-0 ${statusClass}`}>
+                              {tab.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 line-clamp-2">
+                            {tab.lastError ? `Error: ${tab.lastError}` : tab.summary}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Diagnostics & Approval Queue */}

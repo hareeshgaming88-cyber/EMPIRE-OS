@@ -15,6 +15,7 @@ import {
   ArrowRight,
   Flame
 } from "lucide-react";
+import { subscribeTabActions } from "../state/appActionBus";
 
 export const GameCanvasEngine: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -132,6 +133,54 @@ export const GameCanvasEngine: React.FC = () => {
     setGameOver(false);
     setIsPlaying(true);
   };
+
+  // Listen for live commands dispatched by Main AI (Jarvis)
+  useEffect(() => {
+    return subscribeTabActions("game_engine", (payload) => {
+      const state = gameStateRef.current;
+      const canvas = canvasRef.current;
+      const w = canvas ? canvas.width : 680;
+      switch (payload.action) {
+        case "spawn_wave": {
+          const count = Math.min(12, Math.max(3, Number(payload.parameters?.enemyWaveCount) || 6));
+          for (let i = 0; i < count; i++) {
+            const ew = 28 + Math.random() * 8;
+            state.enemies.push({
+              x: Math.random() * (w - ew - 20) + 10,
+              y: -20 - i * 26,
+              width: ew,
+              height: 24,
+              speed: 1.8 + Math.random() * 1.8 + state.wave * 0.25,
+              hp: 1,
+            });
+          }
+          state.wave += 1;
+          setWave(state.wave);
+          break;
+        }
+        case "speed_boost": {
+          state.player.speed = Math.min(14, state.player.speed + 4);
+          spawnLaser();
+          setTimeout(() => {
+            gameStateRef.current.player.speed = 6;
+          }, 8000);
+          break;
+        }
+        case "reset_game":
+          resetGame();
+          break;
+        case "pause":
+          setIsPlaying(false);
+          break;
+        case "resume":
+          if (!gameOver) setIsPlaying(true);
+          break;
+        default:
+          break;
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameOver]);
 
   // Main animation render loop
   useEffect(() => {

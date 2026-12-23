@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { subscribeTabActions } from "../../state/appActionBus";
 import {
   Palette,
   Download,
@@ -109,6 +110,40 @@ export const DesignHelperTab: React.FC = () => {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    return subscribeTabActions("design_helper", (payload) => {
+      const incomingPrompt = String(payload.parameters?.prompt || "").trim();
+      if (!incomingPrompt) return;
+      if (payload.action === "set_prompt" || payload.action === "generate_design") {
+        setPrompt(incomingPrompt);
+        if (payload.action === "generate_design") {
+          void (async () => {
+            setIsLoading(true);
+            setError(null);
+            try {
+              const res = await fetch("/api/studio/design-helper", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ prompt: incomingPrompt, style, format }),
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.success) {
+                throw new Error(data?.error || `Request failed (${res.status})`);
+              }
+              setDesign(data.design as DesignResult);
+              setModelUsed(data.model || "gemini-helium");
+            } catch (err: any) {
+              setError(err?.message || "Failed to generate design kit.");
+            } finally {
+              setIsLoading(false);
+            }
+          })();
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [style, format]);
 
   const slug = (design?.brandName || "brand").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
