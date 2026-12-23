@@ -244,7 +244,12 @@ export async function runRepoIntelligenceTestSuite(): Promise<boolean> {
 }
 
 // Allow direct CLI execution: tsx tests/repo_intelligence_suite.ts
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isDirectCli =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1] && process.argv[1].endsWith("repo_intelligence_suite.ts"));
+
+if (isDirectCli) {
   runRepoIntelligenceTestSuite().then((success) => {
     process.exit(success ? 0 : 1);
   });

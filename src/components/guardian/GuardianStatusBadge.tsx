@@ -7,47 +7,45 @@ export const GuardianStatusBadge: React.FC = () => {
   const diagnosingCount = issues.filter((i) => i.status === "diagnosing").length;
   const pendingCount = pendingApprovals.length;
 
-  let label = "System Healthy";
+  const needsReview = pendingCount > 0 || overallStatus === "error";
+  const isBusy = diagnosingCount > 0 || isScanning;
+
   let classes =
-    "bg-emerald-950/60 hover:bg-emerald-950 text-emerald-300 border-emerald-500/35";
+    "bg-[#1E293B] hover:bg-slate-700/80 text-slate-200 border-[#334155]";
+  let dotColor = "bg-emerald-400";
+  let label = "System Healthy";
   let Icon = ShieldCheck;
+  let iconClass = "text-emerald-400";
   let spin = false;
 
-  if (pendingCount > 0) {
-    label = `${pendingCount} ${pendingCount === 1 ? "Issue" : "Issues"} Found - Review Required`;
-    classes = "bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border-amber-500/50";
+  if (needsReview) {
+    classes =
+      "bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 border-amber-500/40";
+    dotColor = "bg-amber-400";
+    label = pendingCount > 0 ? `${pendingCount} Review Required` : "Check Required";
     Icon = ShieldAlert;
-  } else if (diagnosingCount > 0 || isScanning) {
-    label = diagnosingCount > 0 ? "Analyzing Issue..." : "Checking System...";
-    classes = "bg-sky-950/70 hover:bg-sky-900/70 text-sky-200 border-sky-500/40";
+    iconClass = "text-amber-400";
+  } else if (isBusy) {
+    classes =
+      "bg-[#6366F1]/15 hover:bg-[#6366F1]/25 text-indigo-200 border-[#6366F1]/40";
+    dotColor = "bg-[#818CF8]";
+    label = diagnosingCount > 0 ? "Analyzing..." : "Scanning...";
     Icon = Loader2;
+    iconClass = "text-[#818CF8]";
     spin = true;
-  } else if (overallStatus === "error") {
-    label = "1 Issue Found - Review Required";
-    classes = "bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border-amber-500/50";
-    Icon = ShieldAlert;
-  } else if (overallStatus === "warning") {
-    label = "System Healthy · Notice";
-    classes = "bg-slate-900 hover:bg-slate-800 text-amber-200 border-amber-500/30";
-    Icon = ShieldCheck;
   }
 
   return (
     <button
       type="button"
       onClick={openPanel}
-      className={`px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${classes}`}
-      title="Open AI System Guardian & Self-Repair"
+      className={`h-9 px-3 rounded-lg border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${classes}`}
+      title="Open unified System & Guardian hub"
     >
-      <Icon className={`w-3.5 h-3.5 shrink-0 ${spin ? "animate-spin" : ""}`} />
-      <span className="hidden xl:inline">{label}</span>
-      <span className="xl:hidden">
-        {pendingCount > 0
-          ? `${pendingCount} Review`
-          : overallStatus === "error"
-          ? "Review"
-          : "Healthy"}
-      </span>
+      <Icon className={`w-3.5 h-3.5 shrink-0 ${iconClass} ${spin ? "animate-spin" : ""}`} />
+      <span className="hidden sm:inline">{label}</span>
+      <span className="sm:hidden">System</span>
+      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} aria-hidden="true" />
     </button>
   );
 };

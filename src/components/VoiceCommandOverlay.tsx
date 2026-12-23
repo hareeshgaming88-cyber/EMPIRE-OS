@@ -143,7 +143,7 @@ export const VoiceCommandOverlay: React.FC<VoiceCommandOverlayProps> = ({
 
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-US";
+    recognition.lang = "en-IN";
     latestSpeechBufferRef.current = "";
     hasDispatchedCurrentUtteranceRef.current = false;
 

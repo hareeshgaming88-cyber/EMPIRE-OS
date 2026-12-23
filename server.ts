@@ -57,6 +57,18 @@ import { videoRenderingEngine } from "./core/vision/video_rendering_engine";
 
 dotenv.config();
 
+// Guard against transient async/socket errors taking down the dev server process
+process.on("unhandledRejection", (reason: any) => {
+  console.error("[Empire OS] Unhandled rejection recovered:", reason?.message || reason);
+});
+
+process.on("uncaughtException", (err: any) => {
+  console.error("[Empire OS] Uncaught exception recovered:", err?.message || err);
+  if (err?.code === "EADDRINUSE") {
+    return;
+  }
+});
+
 const PORT = Number(process.env.PORT) || 3000;
 
 // Lazy initialization of Gemini client
@@ -691,6 +703,27 @@ async function startServer() {
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Assistant chat failed" });
+    }
+  });
+
+  // API: Direct Audio Understanding (Malayalam, English, Manglish via Gemini Flash)
+  app.post("/api/assistant/audio", async (req, res) => {
+    try {
+      const { audioBase64, mimeType, history, preferredLanguage, activeWorkspace } = req.body || {};
+      if (!audioBase64 || typeof audioBase64 !== "string" || audioBase64.length < 32) {
+        res.status(400).json({ error: "audioBase64 string is required" });
+        return;
+      }
+      const result = await assistantService.converseWithAudio({
+        audioBase64,
+        mimeType: typeof mimeType === "string" ? mimeType : "audio/webm",
+        history: Array.isArray(history) ? history : [],
+        preferredLanguage,
+        activeWorkspace,
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Assistant audio understanding failed" });
     }
   });
 
@@ -2906,7 +2939,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     });
 
     empireKernel.waitForBoot().then(() => {
-      if (process.env.EMPIRE_AUTONOMOUS_BOOT !== "false") {
+      if (process.env.EMPIRE_AUTONOMOUS_BOOT === "true") {
         if (process.env.EMPIRE_AUTO_SEED_MISSIONS !== "false") {
           missionQueueManager.ensureDefaultPatrolMission();
         }
@@ -2914,6 +2947,8 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
         const startInterval = Number.isFinite(envInterval) && envInterval > 0 ? envInterval : undefined;
         autonomousWorkLoop.start(startInterval);
         console.log("[Empire OS] AutonomousWorkLoop engaged automatically.");
+      } else {
+        console.log("[Empire OS] AutonomousWorkLoop standing by (manual start).");
       }
     }).catch((err) => {
       console.error("[Server] Autonomous boot sequence error:", err);

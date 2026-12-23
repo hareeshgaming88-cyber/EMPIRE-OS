@@ -139,12 +139,19 @@ export class AndroidDeviceBridge {
       if (err.code === "EADDRINUSE") {
         this.isRunning = true;
         this.ensureAdbConnected();
+      } else {
+        this.isRunning = false;
+        console.warn("[AndroidDeviceBridge] Socket notice:", err?.message || err);
       }
     });
   }
 
   public ensureAdbConnected(): boolean {
     try {
+      const check = spawnSync("which", ["adb"], { stdio: "ignore", timeout: 1000 });
+      if (check.status !== 0) {
+        return false;
+      }
       spawnSync("adb", ["start-server"], { stdio: "ignore", timeout: 2000 });
       spawnSync("adb", ["connect", "127.0.0.1:5555"], { stdio: "ignore", timeout: 2000 });
       return true;

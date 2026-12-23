@@ -141,7 +141,12 @@ export async function runMaintenanceEngineTestSuite(): Promise<boolean> {
   return true;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isDirectCli =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1] && process.argv[1].endsWith("maintenance_engine_suite.ts"));
+
+if (isDirectCli) {
   runMaintenanceEngineTestSuite()
     .then((ok) => process.exit(ok ? 0 : 1))
     .catch((err) => {

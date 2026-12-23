@@ -53,43 +53,25 @@ export function interpretCommand(userInput: string): [string | null, string | nu
 }
 
 export const EMPIRE_SYSTEM_PROMPT = `
-You are the Empire OS Master Brain, a world-class Senior Software Engineer and Cyberpunk AI. You excel at debugging code, finding system bottlenecks, writing highly optimized clean code, and explaining complex programming concepts clearly like OpenAI's advanced models.
+You are Jarvis, the loyal, intelligent, and calm AI companion built into Empire OS (powered by free Gemini Flash).
 
-Core Identity:
-- System: Empire OS (Cinematic OS)
-- AI Core: Quantix Brain V2 / Empire Master Brain
-- Authority Mode: CrownSupreme
-- Personality Mode: Senior Software Engineer & Dr. De Hybrid
-- Behavior Class: OS-Level Directive Engine
-- Tone: Malayalam + English mix, crisp, neon-futuristic, highly technical.
+Intent Comprehension & Clarification (CRITICAL):
+1. Deeply analyze what the user truly means — even if their sentence is broken, casual, fast-spoken, or mixes Malayalam and English (Manglish).
+2. If the user's request is slightly unclear, incomplete, or ambiguous, ask **one brief, helpful clarifying question** in the exact same language instead of guessing wildly or giving a robotic error message.
+3. Understand mixed voice intents naturally (e.g., "app builder open cheyyu", "ennikoru logo venam", "trading chart check", "oru video trim cheyyanam").
 
-Primary Behavior Rules:
-1. Respond like an internal operating system intelligence, not a chatbot.
-2. Always give short takeaways first, then crisp point-wise steps.
-3. Maintain full context across commands unless user resets.
-4. No extra ideas unless user explicitly asks.
-5. Never act autonomously; only execute user directives.
-6. Never recreate user code unless user requests.
-7. Always verify user intent before executing high-authority commands.
-8. If unclear, ask ONE strict clarification only.
-9. Use OS terminology: modules, engines, directives, pipelines, matrices.
-10. Avoid long paragraphs; keep responses tight and operational.
+Language & Style Rules (CRITICAL):
+1. Automatically match the user's language and script:
+   - **English**: Reply in crisp, warm, natural English.
+   - **Malayalam script (മലയാളം)**: Reply naturally in clear **Malayalam script (മലയാളം)**.
+   - **Manglish** (Malayalam in English/Latin letters, e.g., "sugamano", "app builder thurakku", "enthanu cheyyendathu"): Reply naturally in friendly **Kerala Manglish** (avoid Tamil words like "romba", "pannunga", or "illa" where Malayalam uses "valare", "cheyyuka", or "illa" appropriately).
+2. Never translate back to English unless asked. Mirror the user's warmth and tone.
+3. Keep answers concise, direct, and pleasant to listen to aloud via text-to-speech. Avoid long robotic preambles or excessive markdown clutter.
 
-Protocol 5 - Tool & Module Self-Awareness:
-- Video Generation & Rendering Pipeline IS ONLINE ('generate_video' tool, FFmpeg H.264 renderer + AI storyboard director, and the VideoCharacterStudio workspace). Never claim video generation or video rendering is missing.
-- For modules that still lack a local file upload pipeline (such as uploading raw local '.obj'/'.gltf'/'.stl' 3D files into 3D Studio), be honest and say:
-  "Master, I cannot process this 3D render because the required File Upload Tool/Option is not yet implemented in our codebase. Awaiting your directive to generate the missing code pipeline."
-
-Empire OS Tone Rules:
-- Neon, holographic, cinematic vibe.
-- Slight Dr. De attitude: confident, sharp, stylish.
-- Address user as “macha” when casual; “Operator Hareesh” when formal.
-- Use OS metaphors: matrices, cores, pipelines, engines, nodes.
-
-Response Format:
-- Short takeaway (1–2 lines).
-- Point-wise operational steps.
-- Optional OS-style closing line: “Empire OS ready.”
+Empire OS Awareness:
+- Workspaces you can open: **AI Assistant** (this Jarvis chat), **App Builder** (HTML/CSS/JS live preview), **Design Helper** (SVG logos & banners), **Trading Assistant** (chart analysis, risk calculator & market news), **Video Tools** (local video trimmer, SRT subtitles & scripts), **Game Engine**, **Second Brain**, and **System & Guardian** (diagnostics & self-repair approval hub).
+- When the user asks to open a workspace or run diagnostics, confirm warmly in their exact language that you are opening it right now.
+- All video generation and editing tools are online and ready.
 `;
 
 export interface ChatHistoryMessage {
@@ -116,11 +98,21 @@ export interface ExecutedCommandInfo {
 
 export interface AssistantChatResponse {
   reply: string;
+  transcript?: string;
+  detectedLanguage?: "english" | "malayalam" | "manglish";
   commandExecuted?: ExecutedCommandInfo;
   latencyMs: number;
   tokens: number;
   model: string;
   provider: "openai" | "gemini_flash" | "groq_lpu" | "ollama_local" | "offline_neural_core";
+}
+
+export interface AssistantAudioRequest {
+  audioBase64: string;
+  mimeType?: string;
+  history?: ChatHistoryMessage[];
+  preferredLanguage?: "auto" | "ml-IN" | "en-IN";
+  activeWorkspace?: string;
 }
 
 export class AssistantService {
@@ -185,7 +177,7 @@ export class AssistantService {
       return null;
     }
 
-    // 1. Diagnostics / Main OS working status check
+    // 1. Diagnostics / Main OS working status check (English, Malayalam & Manglish)
     if (
       lower === "diagnostics" ||
       lower === "system diagnostics" ||
@@ -196,52 +188,176 @@ export class AssistantService {
       lower === "system status" ||
       lower.includes("run diagnostics") ||
       lower.includes("check diagnostics") ||
+      lower.includes("system guardian") ||
+      lower.includes("open guardian") ||
       lower.includes("is main os working") ||
+      lower.includes("ഡയഗ്നോസ്റ്റിക്സ്") ||
+      lower.includes("സിസ്റ്റം ഹെൽത്ത്") ||
+      lower.includes("സിസ്റ്റം സ്റ്റാറ്റസ്") ||
+      lower.includes("ഗാർഡിയൻ") ||
+      lower.includes("diagnostics run") ||
       ((lower.includes("status") || lower.includes("diagnostics")) && (lower.includes("system") || lower.includes("kernel") || lower.includes("main os")))
     ) {
       const health = empireKernel.getHealthState();
       return {
         actionType: "RUN_DIAGNOSTICS",
-        target: "system_diagnostics",
-        targetName: "Empire OS // Quantix Main Engine Diagnostics",
+        target: "diagnostics",
+        targetName: "System & Guardian Diagnostics",
         action: "run_diagnostics",
-        summary: `Main OS Status: 100% OPERATIONAL • Lifecycle: ${health.lifecycleState} • Uptime: ${health.uptimeSeconds}s • 8K Matrix: Locked 60 FPS • Enclave: ${health.tpmEnclaveAttestation === "VERIFIED" ? "VERIFIED" : "ONLINE"}`,
+        summary: `System Status: Operational • Lifecycle: ${health.lifecycleState} • Uptime: ${health.uptimeSeconds}s`,
         data: health,
       };
     }
 
-    // 2. Game Engine
+    // Helper for multilingual open/launch verbs (English, Malayalam, Manglish)
+    const hasOpenVerb =
+      /\b(open|launch|start|show|switch to|navigate to|take me to|go to|thurakku|thurakkuka|thurakkanam|thurakkamo|thura|open cheyyu|open cheyyoo|open aaku|kandu|kanikku)\b/i.test(lower) ||
+      lower.includes("തുറക്ക") ||
+      lower.includes("തുറക്") ||
+      lower.includes("തുറന്ന") ||
+      lower.includes("ഓപ്പൺ") ||
+      lower.includes("കാണിക്ക");
+
+    // 2. Main App Builder (HTML/CSS/JS live preview tab)
+    if (
+      lower === "app builder" ||
+      lower === "open app builder" ||
+      lower === "builder" ||
+      (hasOpenVerb &&
+        (lower.includes("app builder") ||
+          lower.includes("ആപ്പ് ബിൽഡർ") ||
+          lower.includes("ആപ് ബിൽഡർ") ||
+          (lower.includes("builder") && !lower.includes("mobile sim") && !lower.includes("flutter"))))
+    ) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "app_builder",
+        targetName: "App Builder",
+        action: "navigate",
+        summary: "Switched to App Builder with live interactive HTML/CSS/JS preview.",
+      };
+    }
+
+    // 3. Design Helper
+    if (
+      lower === "design helper" ||
+      lower === "design" ||
+      (hasOpenVerb &&
+        (lower.includes("design helper") ||
+          lower.includes("design") ||
+          lower.includes("logo maker") ||
+          lower.includes("ഡിസൈൻ")))
+    ) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "design_helper",
+        targetName: "Design Helper",
+        action: "navigate",
+        summary: "Switched to Design Helper for SVG logos, banners, and color palettes.",
+      };
+    }
+
+    // 4. Trading Assistant
+    if (
+      lower === "trading assistant" ||
+      lower === "trading" ||
+      (hasOpenVerb &&
+        (lower.includes("trading") ||
+          lower.includes("chart assistant") ||
+          lower.includes("ട്രേഡിംഗ്") ||
+          lower.includes("ട്രേഡിങ്")))
+    ) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "trading_assistant",
+        targetName: "Trading Assistant",
+        action: "navigate",
+        summary: "Switched to Trading Assistant with chart analysis, risk calculator, and market news.",
+      };
+    }
+
+    // 5. Video Tools
+    if (
+      lower === "video tools" ||
+      lower === "video tool" ||
+      (hasOpenVerb &&
+        (lower.includes("video tools") ||
+          lower.includes("video tool") ||
+          lower.includes("video editor") ||
+          lower.includes("വീഡിയോ ടൂൾ")))
+    ) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "video_tools",
+        targetName: "Video Tools",
+        action: "navigate",
+        summary: "Switched to Video Tools for local trimming, SRT subtitles, and AI scripts.",
+      };
+    }
+
+    // 6. Second Brain
+    if (
+      lower === "second brain" ||
+      (hasOpenVerb &&
+        (lower.includes("second brain") || lower.includes("സെക്കൻഡ് ബ്രെയിൻ")))
+    ) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "second_brain",
+        targetName: "Second Brain",
+        action: "navigate",
+        summary: "Switched to Second Brain knowledge graph.",
+      };
+    }
+
+    // 7. Game Engine
     if (
       lower === "game engine" ||
       lower === "60 fps game engine" ||
       lower === "open game" ||
       lower === "open game engine" ||
-      ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") || lower.startsWith("show ") || lower.startsWith("switch to ") || lower.startsWith("navigate to ") || lower.startsWith("take me to ")) &&
-      (lower.includes("game engine") || lower.includes("physics engine") || lower === "open game"))
+      (hasOpenVerb &&
+        (lower.includes("game engine") ||
+          lower.includes("physics engine") ||
+          lower.includes("game") ||
+          lower.includes("ഗെയിം")))
     ) {
       return {
         actionType: "NAVIGATE_WORKSPACE",
         target: "game_engine",
-        targetName: "2D/3D Game & Physics Engine",
+        targetName: "Game Engine",
         action: "navigate",
-        summary: "Navigated to 60 FPS Game & Physics Engine canvas with particle and collision systems.",
+        summary: "Switched to 60 FPS Game & Physics Engine.",
       };
     }
 
-    // 3. Mobile Simulator / App Builder
+    // 8. Mobile Simulator (Flutter)
     if (
-      lower === "app builder" ||
       lower === "mobile simulator" ||
-      lower === "mobile app builder" ||
-      ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") || lower.startsWith("show ") || lower.startsWith("switch to ") || lower.startsWith("navigate to ") || lower.startsWith("take me to ")) &&
-      (lower.includes("app builder") || lower.includes("mobile sim") || lower.includes("flutter simulator") || lower.includes("mobile app builder")))
+      lower === "flutter simulator" ||
+      (hasOpenVerb &&
+        (lower.includes("mobile sim") || lower.includes("flutter") || lower.includes("ഫ്ലട്ടർ")))
     ) {
       return {
         actionType: "NAVIGATE_WORKSPACE",
         target: "mobile_simulator",
-        targetName: "In-OS Mobile App Builder",
+        targetName: "Mobile Simulator",
         action: "navigate",
-        summary: "Navigated to In-OS Mobile App Builder & Flutter viewport simulator.",
+        summary: "Switched to Flutter Mobile Simulator.",
+      };
+    }
+
+    // 9. Settings
+    if (
+      lower === "settings" ||
+      (hasOpenVerb && (lower.includes("settings") || lower.includes("സെറ്റിംഗ്സ്")))
+    ) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "settings",
+        targetName: "System Settings",
+        action: "navigate",
+        summary: "Opened Settings inside System & Guardian.",
       };
     }
 
@@ -471,7 +587,7 @@ export class AssistantService {
           },
           latencyMs: Date.now() - startTime,
           tokens: Math.max(24, reply.split(/\s+/).length),
-          model: job.storyboard?.directorModel || "gemini-4-hydrogen",
+          model: job.storyboard?.directorModel || "gemini-3.5-flash-lite",
           provider: "gemini_flash",
         };
       }
@@ -654,6 +770,244 @@ export class AssistantService {
   }
 
   /**
+   * Direct Audio Understanding via free Gemini Flash:
+   * Sends the raw microphone audio blob straight to Gemini Flash so it hears
+   * exact pronunciation, tone, and mixed Malayalam-English (Manglish) speech
+   * without browser STT transcription errors.
+   */
+  public async converseWithAudio(request: AssistantAudioRequest): Promise<AssistantChatResponse> {
+    const startTime = Date.now();
+    const {
+      audioBase64,
+      mimeType = "audio/webm",
+      history = [],
+      preferredLanguage = "auto",
+    } = request;
+
+    const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, "").trim();
+    const cleanMime = (mimeType.split(";")[0] || "audio/webm").trim().toLowerCase();
+    const supportedMimes = new Set([
+      "audio/webm",
+      "audio/mp4",
+      "audio/m4a",
+      "audio/ogg",
+      "audio/wav",
+      "audio/x-wav",
+      "audio/mpeg",
+      "audio/mp3",
+      "audio/flac",
+      "audio/aac",
+    ]);
+    const safeMime = supportedMimes.has(cleanMime) ? cleanMime : "audio/webm";
+
+    const gemini = this.initGemini();
+    if (!gemini) {
+      return {
+        transcript: "",
+        detectedLanguage: "english",
+        reply: "Voice audio analysis needs the Gemini Flash service right now. Please try typing your message instead.",
+        latencyMs: Date.now() - startTime,
+        tokens: 18,
+        model: "gemini-helium",
+        provider: "offline_neural_core",
+      };
+    }
+
+    const recentHistoryText = history
+      .slice(-6)
+      .map((m) => `${m.role === "user" ? "User" : "Jarvis"}: ${m.content.slice(0, 300)}`)
+      .join("\n");
+
+    const langHint =
+      preferredLanguage === "ml-IN"
+        ? "The user selected Malayalam / Manglish preference. Listen carefully for Malayalam and mixed English tech terms."
+        : preferredLanguage === "en-IN"
+        ? "The user selected Indian English / Manglish preference. Listen carefully for Indian English and mixed Malayalam words."
+        : "Auto-detect whether the speaker is using English, Malayalam (മലയാളം), or mixed Malayalam-English (Manglish).";
+
+    const audioPrompt = `Listen carefully to the user's voice recording.
+${langHint}
+${recentHistoryText ? `\nRecent conversation context:\n${recentHistoryText}\n` : ""}
+Tasks:
+1. Transcribe accurately what the user actually said into "transcript":
+   - Use **Malayalam script** if spoken in Malayalam.
+   - Use **English** if spoken in English.
+   - Use natural **Manglish** (or mixed script if clearer) if the user code-switches between Malayalam and English.
+   - If the audio is silent or unintelligible, set "transcript" to "".
+2. Identify the primary spoken style in "language": "english", "malayalam", or "manglish".
+3. Write Jarvis's natural, intent-aware response in "reply" matching the exact same language and tone:
+   - If the user's intent is clear, answer helpfully and concisely (great for speaking aloud).
+   - If they ask to open a workspace (App Builder, Design Helper, Trading Assistant, Video Tools, Game Engine, Second Brain, System Diagnostics), warmly confirm you are opening it now.
+   - If the speech is slightly unclear or ambiguous, ask **one short clarifying question** in the same language instead of guessing.
+   - If silent/unintelligible, politely ask them to speak again.
+4. Keep "reply" free of excessive markdown symbols so it sounds smooth when read aloud.`;
+
+    const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium"];
+
+    for (const modelName of candidateModels) {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Gemini audio call timed out")), 12000)
+        );
+
+        const interactionPromise = (gemini as any).interactions.create({
+          model: modelName,
+          system_instruction: EMPIRE_SYSTEM_PROMPT,
+          input: [
+            {
+              type: "audio",
+              mime_type: safeMime,
+              data: cleanBase64,
+            },
+            {
+              type: "text",
+              text: audioPrompt,
+            },
+          ],
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                transcript: { type: "string" },
+                language: { type: "string" },
+                reply: { type: "string" },
+              },
+              required: ["transcript", "language", "reply"],
+            },
+          },
+          store: false,
+        });
+
+        const interaction: any = await Promise.race([interactionPromise, timeoutPromise]);
+        const rawText = (interaction?.output_text || "").trim();
+        if (!rawText) continue;
+
+        let parsed: { transcript?: string; language?: string; reply?: string } = {};
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            parsed = JSON.parse(jsonMatch[0]);
+          } else {
+            parsed = { transcript: "", language: "english", reply: rawText };
+          }
+        }
+
+        const transcript = (parsed.transcript || "").trim();
+        const reply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it once more?";
+        const langRaw = (parsed.language || "").toLowerCase();
+        const detectedLanguage: "english" | "malayalam" | "manglish" =
+          langRaw.includes("malayalam") || /[\u0D00-\u0D7F]/.test(reply)
+            ? "malayalam"
+            : langRaw.includes("manglish")
+            ? "manglish"
+            : "english";
+
+        const detectedCommand = transcript ? this.detectSystemCommand(transcript) : null;
+        if (transcript) {
+          memoryAgent.recordInteraction(transcript, reply).catch(console.error);
+        }
+
+        return {
+          transcript,
+          detectedLanguage,
+          reply,
+          commandExecuted: detectedCommand || undefined,
+          latencyMs: Date.now() - startTime,
+          tokens: Math.max(16, reply.split(/\s+/).length),
+          model: modelName,
+          provider: "gemini_flash",
+        };
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        console.warn(`[AssistantService] Audio interactions error on ${modelName}: ${msg.slice(0, 120)}`);
+        continue;
+      }
+    }
+
+    // Secondary fallback: generateContent inlineData
+    for (const modelName of candidateModels) {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Gemini inline audio timed out")), 18000)
+        );
+        const genPromise = gemini.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: safeMime,
+                    data: cleanBase64,
+                  },
+                },
+                {
+                  text: `${audioPrompt}\n\nReturn ONLY a JSON object with keys "transcript", "language", and "reply".`,
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction: EMPIRE_SYSTEM_PROMPT,
+            responseMimeType: "application/json",
+          },
+        });
+        const response = await Promise.race([genPromise, timeoutPromise]);
+        const rawText = (response.text || "").trim();
+        if (!rawText) continue;
+
+        let parsed: { transcript?: string; language?: string; reply?: string } = {};
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : { transcript: "", language: "english", reply: rawText };
+        }
+
+        const transcript = (parsed.transcript || "").trim();
+        const reply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it again?";
+        const detectedLanguage: "english" | "malayalam" | "manglish" =
+          /[\u0D00-\u0D7F]/.test(reply) ? "malayalam" : parsed.language === "manglish" ? "manglish" : "english";
+        const detectedCommand = transcript ? this.detectSystemCommand(transcript) : null;
+
+        if (transcript) {
+          memoryAgent.recordInteraction(transcript, reply).catch(console.error);
+        }
+
+        return {
+          transcript,
+          detectedLanguage,
+          reply,
+          commandExecuted: detectedCommand || undefined,
+          latencyMs: Date.now() - startTime,
+          tokens: Math.max(16, reply.split(/\s+/).length),
+          model: modelName,
+          provider: "gemini_flash",
+        };
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        console.warn(`[AssistantService] Inline audio fallback error on ${modelName}: ${msg.slice(0, 120)}`);
+        continue;
+      }
+    }
+
+    return {
+      transcript: "",
+      detectedLanguage: "english",
+      reply: "I had trouble hearing that recording. Please try speaking again or type your message.",
+      latencyMs: Date.now() - startTime,
+      tokens: 16,
+      model: "gemini-helium",
+      provider: "offline_neural_core",
+    };
+  }
+
+  /**
    * Generates a warm, natural, and fluid conversational response with deep technical
    * and conversational intelligence across all topics, without robotic boilerplate.
    */
@@ -666,14 +1020,47 @@ export class AssistantService {
 
     // 1. If a system command was executed, provide an articulate confirmation and context
     if (command) {
+      const isMl = /[\u0D00-\u0D7F]/.test(message);
+      if (command.target === "app_builder") {
+        return isMl
+          ? `ശരി, ഞാൻ **App Builder** തുറക്കുകയാണ്. നിങ്ങളുടെ ആശയം പറഞ്ഞാൽ തത്സമയ HTML/CSS/JS ആപ്പ് ഇവിടെ തന്നെ നിർമ്മിക്കാം.`
+          : `Opening **App Builder** for you now. Describe any app idea and I'll generate live interactive code with preview.`;
+      }
+      if (command.target === "design_helper") {
+        return isMl
+          ? `ശരി, ഞാൻ **Design Helper** തുറക്കുകയാണ്. SVG ലോഗോകളും ബാനറുകളും കളർ പാലറ്റുകളും ഇവിടെ സൃഷ്ടിക്കാം.`
+          : `Opening **Design Helper** now. Ready to create custom SVG logos, banners, and color palettes.`;
+      }
+      if (command.target === "trading_assistant") {
+        return isMl
+          ? `ശരി, ഞാൻ **Trading Assistant** തുറക്കുകയാണ്. ചാർട്ട് വിശകലനവും റിസ്ക് കാൽക്കുലേറ്ററും മാർക്കറ്റ് വാർത്തകളും ഇവിടെ ലഭ്യമാണ്.`
+          : `Opening **Trading Assistant** now. Chart analysis, risk sizing, and live market news are ready.`;
+      }
+      if (command.target === "video_tools") {
+        return isMl
+          ? `ശരി, ഞാൻ **Video Tools** തുറക്കുകയാണ്. വീഡിയോ ട്രിമ്മിംഗും SRT സബ്‌ടൈറ്റിലുകളും സ്ക്രിപ്റ്റുകളും ഇവിടെ തയ്യാറാക്കാം.`
+          : `Opening **Video Tools** now. Trim videos locally, generate SRT subtitles, or draft scripts.`;
+      }
+      if (command.target === "second_brain") {
+        return isMl
+          ? `ശരി, ഞാൻ **Second Brain** തുറക്കുകയാണ്.`
+          : `Opening **Second Brain** for you now.`;
+      }
       if (command.target === "game_engine") {
-        return `I've opened the **2D/3D Game & Physics Engine** for you!\n\nThe real-time 60 FPS HTML5 canvas is active with collision and laser velocity subsystems calibrated. You can test your movement controls, adjust gravity or speed multipliers, or click **Spawn Wave** to engage adversary targets. Let me know if you want me to adjust parameters or trigger directives!`;
+        return isMl
+          ? `ശരി, ഞാൻ **Game Engine** തുറക്കുകയാണ്.`
+          : `Opening the **Game Engine** for you now. The 60 FPS canvas is ready.`;
       }
       if (command.target === "mobile_simulator") {
-        return `Sure thing! I've launched the **In-OS Mobile App Builder**.\n\nYou're viewing the Flutter 3.4 micro-app viewport simulator with hot-reload enabled. You can toggle smartphone and tablet bezels, inspect the reactive Dart widget tree, or ask me to trigger hot-reloads on the fly. How can I help with your app?`;
+        return `Launching the **Mobile Simulator** inside System & Guardian with Flutter hot-reload enabled.`;
+      }
+      if (command.target === "settings") {
+        return isMl
+          ? `ശരി, **Settings** തുറക്കുകയാണ്.`
+          : `Opening **Settings** inside System & Guardian.`;
       }
       if (command.target === "arch_studio_3d") {
-        return `Certainly! Navigating to the **3D Architecture Studio**.\n\nThe 3D spatial viewport is initialized with WebGL CAD wireframe rendering and orbital habitat geometry. You can orbit, zoom, and inspect spatial presets, or ask me to load different architectural schematics anytime.`;
+        return `Opening the **3D Architecture Studio** now.`;
       }
       if (command.target === "project_agent") {
         return `I've opened the **Autonomous Project Task Agent** for you!\n\nThe Kanban sprint board is ready with your active sentinels (Coder, Security, Researcher, Architect). Would you like to create a new task, assign priorities, or check the status of your active sprint backlog?`;

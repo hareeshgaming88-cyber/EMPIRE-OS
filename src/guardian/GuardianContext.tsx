@@ -68,11 +68,13 @@ interface GuardianContextValue {
   pendingApprovals: GuardianIssue[];
   isPanelOpen: boolean;
   isBannerDismissed: boolean;
+  telemetryPollingEnabled: boolean;
   moduleReloadKeys: Record<string, number>;
   lastActionToast: string | null;
   openPanel: () => void;
   closePanel: () => void;
   dismissBanner: () => void;
+  setTelemetryPollingEnabled: (enabled: boolean) => void;
   runFullDiagnostic: () => Promise<void>;
   approveProposal: (issueId: string) => Promise<void>;
   rejectProposal: (issueId: string) => void;
@@ -84,12 +86,12 @@ interface GuardianContextValue {
 const GuardianContext = createContext<GuardianContextValue | null>(null);
 
 const INITIAL_CHECKS: GuardianHealthCheck[] = [
-  { id: "app_builder", name: "App Builder", status: "checking", message: "Waiting for first scan..." },
-  { id: "design_helper", name: "Design Helper", status: "checking", message: "Waiting for first scan..." },
-  { id: "trading_assistant", name: "Trading Assistant", status: "checking", message: "Waiting for first scan..." },
-  { id: "video_tools", name: "Video Tools", status: "checking", message: "Waiting for first scan..." },
-  { id: "backend_api", name: "Backend Runtime", status: "checking", message: "Waiting for first scan..." },
-  { id: "settings_store", name: "Settings Persistence", status: "checking", message: "Waiting for first scan..." },
+  { id: "app_builder", name: "App Builder", status: "healthy", message: "Ready — run a manual diagnostic to probe endpoint." },
+  { id: "design_helper", name: "Design Helper", status: "healthy", message: "Ready — run a manual diagnostic to probe endpoint." },
+  { id: "trading_assistant", name: "Trading Assistant", status: "healthy", message: "Ready — run a manual diagnostic to probe endpoint." },
+  { id: "video_tools", name: "Video Tools", status: "healthy", message: "Ready — run a manual diagnostic to probe endpoint." },
+  { id: "backend_api", name: "Backend Runtime", status: "healthy", message: "Ready — auto polling is off by default." },
+  { id: "settings_store", name: "Settings Persistence", status: "healthy", message: "Ready — run a manual diagnostic to verify." },
 ];
 
 function inferSourceFromUrl(url: string): string {
@@ -112,12 +114,13 @@ function isHeavyAiEndpoint(url: string): boolean {
 
 export const GuardianProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [healthChecks, setHealthChecks] = useState<GuardianHealthCheck[]>(INITIAL_CHECKS);
-  const [overallStatus, setOverallStatus] = useState<GuardianHealthState>("checking");
+  const [overallStatus, setOverallStatus] = useState<GuardianHealthState>("healthy");
   const [isScanning, setIsScanning] = useState(false);
   const [lastScanAt, setLastScanAt] = useState<string | null>(null);
   const [issues, setIssues] = useState<GuardianIssue[]>([]);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [isBannerDismissed, setIsBannerDismissed] = useState(false);
+  const [telemetryPollingEnabled, setTelemetryPollingEnabled] = useState(false);
   const [moduleReloadKeys, setModuleReloadKeys] = useState<Record<string, number>>({});
   const [lastActionToast, setLastActionToast] = useState<string | null>(null);
 
@@ -524,13 +527,7 @@ export const GuardianProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     window.addEventListener("error", onWindowError);
     window.addEventListener("unhandledrejection", onUnhandledRejection);
 
-    // Run initial silent diagnostic after mount
-    const bootTimer = setTimeout(() => {
-      void runFullDiagnostic();
-    }, 1200);
-
     return () => {
-      clearTimeout(bootTimer);
       window.removeEventListener("error", onWindowError);
       window.removeEventListener("unhandledrejection", onUnhandledRejection);
       if (consolePatched) {
@@ -547,7 +544,17 @@ export const GuardianProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         perfObserver.disconnect();
       }
     };
-  }, [captureIssue, runFullDiagnostic]);
+  }, [captureIssue]);
+
+  // Optional background telemetry polling — OFF by default to prevent rate limits
+  useEffect(() => {
+    if (!telemetryPollingEnabled) return;
+    void runFullDiagnostic();
+    const timer = setInterval(() => {
+      void runFullDiagnostic();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [telemetryPollingEnabled, runFullDiagnostic]);
 
   // STRICT HUMAN-IN-THE-LOOP: Executes ONLY after explicit user click on [Approve & Apply Fix]
   const approveProposal = useCallback(
@@ -660,11 +667,13 @@ export const GuardianProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         pendingApprovals,
         isPanelOpen,
         isBannerDismissed,
+        telemetryPollingEnabled,
         moduleReloadKeys,
         lastActionToast,
         openPanel: () => setIsPanelOpen(true),
         closePanel: () => setIsPanelOpen(false),
         dismissBanner: () => setIsBannerDismissed(true),
+        setTelemetryPollingEnabled,
         runFullDiagnostic,
         approveProposal,
         rejectProposal,

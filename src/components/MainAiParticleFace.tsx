@@ -16,7 +16,7 @@ import {
   Eye
 } from "lucide-react";
 
-export type AiFaceState = "listening" | "thinking" | "searching" | "face";
+export type AiFaceState = "idle" | "listening" | "thinking" | "speaking" | "searching" | "face";
 
 export interface MainAiParticleFaceProps {
   initialState?: AiFaceState;
@@ -26,6 +26,9 @@ export interface MainAiParticleFaceProps {
   height?: number | string;
   isCompact?: boolean;
   showControls?: boolean;
+  variant?: "full" | "jarvis";
+  statusLabel?: string;
+  onCoreClick?: () => void;
   onOpenVoice?: () => void;
   onQuickPrompt?: (prompt: string) => void;
 }
@@ -38,6 +41,9 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
   height = 420,
   isCompact = false,
   showControls = true,
+  variant = "full",
+  statusLabel,
+  onCoreClick,
   onOpenVoice,
   onQuickPrompt,
 }) => {
@@ -160,7 +166,7 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
     let isRunning = true;
     let animId: number;
 
-    const count = particleTargetCount; // 12,000 particles
+    const count = variant === "jarvis" ? 2600 : particleTargetCount;
 
     // Particle memory buffers
     const posX = new Float32Array(count);
@@ -304,10 +310,16 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
       velZ[i] = 0;
       size[i] = Math.random() < 0.15 ? 2.0 : 1.2;
 
-      // Default Cyan palette
-      colR[i] = 0;
-      colG[i] = 229;
-      colB[i] = 255;
+      // Default Indigo/Cyan palette
+      if (variant === "jarvis") {
+        colR[i] = 99;
+        colG[i] = 102;
+        colB[i] = 241;
+      } else {
+        colR[i] = 0;
+        colG[i] = 229;
+        colB[i] = 255;
+      }
     }
 
     let lastFrameTime = performance.now();
@@ -395,32 +407,35 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
         const sinPitch = Math.sin(rot.pitch);
 
         // Color target per state
-        let baseR = 0, baseG = 229, baseB = 255; // Default Face: Cyber Cyan (#00E5FF)
-        if (active === "listening") {
-          baseR = 16; baseG = 185; baseB = 129; // Listening: Neon Emerald Mint (#10B981)
+        let baseR = 99, baseG = 102, baseB = 241; // Idle: Refined Indigo (#6366F1)
+        if (active === "face") {
+          baseR = 0; baseG = 229; baseB = 255; // Face: Cyber Cyan
+        } else if (active === "listening") {
+          baseR = 16; baseG = 185; baseB = 129; // Listening: Emerald Mint (#10B981)
         } else if (active === "thinking") {
-          baseR = 168; baseG = 85; baseB = 247; // Thinking: Royal Violet Purple (#A855F7)
+          baseR = 168; baseG = 85; baseB = 247; // Thinking: Royal Violet (#A855F7)
+        } else if (active === "speaking") {
+          baseR = 56; baseG = 189; baseB = 248; // Speaking: Luminous Sky Blue (#38BDF8)
         } else if (active === "searching") {
-          baseR = 245; baseG = 158; baseB = 11; // Searching: Radar Amber Gold (#F59E0B)
+          baseR = 245; baseG = 158; baseB = 11; // Searching: Radar Amber (#F59E0B)
         }
 
         // Select active target coordinates buffer & apply state-specific dynamic physics
         let coordsBuffer: Float32Array;
         if (active === "face") coordsBuffer = faceCoords;
-        else if (active === "listening") coordsBuffer = listenCoords;
+        else if (active === "idle") coordsBuffer = searchCoords;
+        else if (active === "listening" || active === "speaking") coordsBuffer = listenCoords;
         else if (active === "thinking") coordsBuffer = thinkCoords;
         else coordsBuffer = searchCoords;
 
         // Update particle targets and physics
-        const spring = active === "thinking" ? 0.09 : 0.07;
-        const damping = 0.88;
+        const spring = active === "thinking" || active === "speaking" ? 0.095 : 0.065;
+        const damping = 0.87;
 
         for (let i = 0; i < count; i++) {
           const idx = i * 3;
 
           if (active === "face") {
-            // ZERO ANIMATION: Face appears instantly at exact canonical 3D coordinates.
-            // No entrance animation, no flying particles, no floating wobble or spring latency.
             posX[i] = faceCoords[idx];
             posY[i] = faceCoords[idx + 1];
             posZ[i] = faceCoords[idx + 2];
@@ -432,16 +447,34 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
             let ty = coordsBuffer[idx + 1];
             let tz = coordsBuffer[idx + 2];
 
-            if (active === "listening") {
-              // Acoustic frequency waves radiating outward (Preserved 100%)
+            if (active === "idle") {
+              // Calm, gentle breathing orb rotation
+              const breathe = 0.92 + Math.sin(time * 0.0018) * 0.05;
+              const spin = time * 0.00028;
+              const rx = tx * Math.cos(spin) - tz * Math.sin(spin);
+              const rz = tx * Math.sin(spin) + tz * Math.cos(spin);
+              tx = rx * breathe;
+              ty = ty * breathe;
+              tz = rz * breathe;
+            } else if (active === "listening") {
+              // Acoustic frequency waves radiating outward
               const dist = Math.sqrt(tx * tx + tz * tz);
               const ripple = Math.sin(dist * 0.12 - listeningWaveTime) * (4 + (currentDecibel / 12));
               ty += ripple;
-              const radialPush = 1 + (ripple * 0.015);
+              const radialPush = 1 + (ripple * 0.016);
               tx *= radialPush;
               tz *= radialPush;
+            } else if (active === "speaking") {
+              // Rhythmic vocal waveform pulse while TTS is speaking
+              const voiceAmp = 8 + Math.abs(Math.sin(time * 0.009)) * 12 + Math.sin(time * 0.021 + i * 0.03) * 4;
+              const dist = Math.sqrt(tx * tx + tz * tz);
+              const wave = Math.sin(dist * 0.1 - time * 0.012) * voiceAmp;
+              ty += wave;
+              const expand = 1.0 + Math.abs(Math.sin(time * 0.008)) * 0.09;
+              tx *= expand;
+              tz *= expand;
             } else if (active === "thinking") {
-              // Continuous swirling spiral rotation around center Y (Preserved 100%)
+              // Continuous swirling spiral rotation around center Y
               const cosSpin = Math.cos(thinkingRotation * (0.4 + (i % 3) * 0.2));
               const sinSpin = Math.sin(thinkingRotation * (0.4 + (i % 3) * 0.2));
               const rx = tx * cosSpin - tz * sinSpin;
@@ -475,8 +508,12 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
             posZ[i] += velZ[i];
           }
 
-          // Dynamic Color shifts
-          if (i % 4 === 0) {
+          // Dynamic Color shifts (smoothly recolor all particles in jarvis mode)
+          if (variant === "jarvis") {
+            colR[i] = colR[i] + (baseR - colR[i]) * 0.12;
+            colG[i] = colG[i] + (baseG - colG[i]) * 0.12;
+            colB[i] = colB[i] + (baseB - colB[i]) * 0.12;
+          } else if (i % 4 === 0) {
             colR[i] = baseR;
             colG[i] = baseG;
             colB[i] = baseB;
@@ -495,16 +532,16 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
         const fov = Math.min(width, height) * 1.35;
         const cameraDistance = 320;
 
-      // Clear with dark cyberpunk canvas
-      ctx.fillStyle = "#020617"; // slate-950
+      // Clear canvas (match #0F172A SaaS surface in jarvis mode)
+      ctx.fillStyle = variant === "jarvis" ? "#0F172A" : "#020617";
       ctx.fillRect(0, 0, width, height);
 
       // Safe ambient background glow radial gradient matching current state (crash-safe radius)
-      const glowRadius = Math.max(15, Math.min(width, height) * 0.45);
+      const glowRadius = Math.max(15, Math.min(width, height) * (variant === "jarvis" ? 0.48 : 0.45));
       const glowGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowRadius);
-      glowGrad.addColorStop(0, `rgba(${baseR}, ${baseG}, ${baseB}, 0.12)`);
-      glowGrad.addColorStop(0.6, `rgba(${baseR}, ${baseG}, ${baseB}, 0.03)`);
-      glowGrad.addColorStop(1, "rgba(2, 6, 23, 0)");
+      glowGrad.addColorStop(0, `rgba(${baseR}, ${baseG}, ${baseB}, ${variant === "jarvis" ? 0.22 : 0.12})`);
+      glowGrad.addColorStop(0.55, `rgba(${baseR}, ${baseG}, ${baseB}, ${variant === "jarvis" ? 0.06 : 0.03})`);
+      glowGrad.addColorStop(1, variant === "jarvis" ? "rgba(15, 23, 42, 0)" : "rgba(2, 6, 23, 0)");
       ctx.fillStyle = glowGrad;
       ctx.fillRect(0, 0, width, height);
 
@@ -630,7 +667,7 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
         containerEl.removeEventListener("mouseleave", handleMouseLeave);
       }
     };
-  }, [activeState, particleTargetCount, interactiveTracking]);
+  }, [activeState, particleTargetCount, interactiveTracking, variant]);
 
   // Pill tab configuration: 3 states (Listening, Thinking, Searching)
   const statePills: { id: AiFaceState; label: string; icon: React.ComponentType<{ className?: string }>; color: string }[] = [
@@ -640,6 +677,69 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
   ];
 
   const currentActive = activeState === "face" ? "listening" : activeState;
+
+  if (variant === "jarvis") {
+    const stateDot =
+      currentActive === "listening"
+        ? "bg-emerald-400"
+        : currentActive === "thinking"
+        ? "bg-purple-400"
+        : currentActive === "speaking"
+        ? "bg-sky-400"
+        : currentActive === "searching"
+        ? "bg-amber-400"
+        : "bg-[#6366F1]";
+
+    const stateTextColor =
+      currentActive === "listening"
+        ? "text-emerald-300"
+        : currentActive === "thinking"
+        ? "text-purple-300"
+        : currentActive === "speaking"
+        ? "text-sky-300"
+        : currentActive === "searching"
+        ? "text-amber-300"
+        : "text-slate-300";
+
+    const resolvedLabel =
+      statusLabel ||
+      (currentActive === "listening"
+        ? "Listening · Speak in English, മലയാളം, or Manglish"
+        : currentActive === "thinking"
+        ? "Thinking..."
+        : currentActive === "speaking"
+        ? "Speaking..."
+        : currentActive === "searching"
+        ? "Executing command..."
+        : "Jarvis Ready · Tap orb or mic to speak");
+
+    return (
+      <div
+        ref={containerRef}
+        className="relative w-full flex flex-col items-center justify-center select-none overflow-hidden"
+        style={{ height }}
+      >
+        <canvas
+          ref={canvasRef}
+          onClick={onCoreClick}
+          className={`absolute inset-0 w-full h-full object-cover ${
+            onCoreClick ? "cursor-pointer" : "cursor-default"
+          }`}
+          title={onCoreClick ? "Click to toggle voice input" : undefined}
+        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center z-10 px-4">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1E293B]/85 border border-[#334155] backdrop-blur-sm text-xs font-medium shadow-sm">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${stateDot} ${
+                currentActive === "idle" ? "" : "animate-pulse"
+              }`}
+            />
+            <span className={stateTextColor}>{resolvedLabel}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div 
