@@ -6,34 +6,59 @@ enum ViewMode {
   normalApp,
 }
 
+/// Strictly two top-level module groups across Empire OS // Quantix.
 enum AppModuleCategory {
-  coreArchitecture,
-  aiWorkflows,
-  developmentCreation,
-  securityNetworking,
+  workspaceApps,
+  systemEngine,
+}
+
+/// Filter tabs shown in both HUD View and Normal App Mode.
+enum ModuleFilter {
+  all,
+  workspaceApps,
+  systemEngine,
 }
 
 enum AppModule {
-  // Core & Architecture
+  // === GROUP 1: WORKSPACE & APPS (8 user-facing tools & creation studios) ===
+  taskAgentOrchestration,
+  mobileSim,
+  characterVideoStudio,
+  cadMcpStudio,
+  gameCanvasEngine,
+  aiParticleFace,
+  avionicsHud,
+  aiAgentConsole,
+
+  // === GROUP 2: SYSTEM & ENGINE (core orchestration, telemetry, security & exports) ===
   jarvisCore,
   blueprint,
   secondBrain,
-
-  // AI & Workflows
-  taskAgentOrchestration,
   hybridBackend,
   promptCicd,
-
-  // Development & Creation
-  mobileSim,
-  gameCanvasEngine,
-  cadMcpStudio,
-
-  // Security & Networking
+  grpcEventBus,
+  capabilityRegistry,
   wifiAuditor,
   securitySandbox,
-  grpcEventBus,
   handoffBundle,
+}
+
+class AppCategoryMeta {
+  final AppModuleCategory category;
+  final String title;
+  final String shortTitle;
+  final String subtitle;
+  final IconData icon;
+  final bool defaultExpandedInNormalMode;
+
+  const AppCategoryMeta({
+    required this.category,
+    required this.title,
+    required this.shortTitle,
+    required this.subtitle,
+    required this.icon,
+    required this.defaultExpandedInNormalMode,
+  });
 }
 
 class AppModuleMeta {
@@ -60,119 +85,223 @@ class AppConstants {
   static const double fixedDesktopWidth = 1280.0;
   static const double fixedDesktopHeight = 820.0;
 
+  static const List<AppCategoryMeta> allCategories = [
+    AppCategoryMeta(
+      category: AppModuleCategory.workspaceApps,
+      title: "WORKSPACE & APPS",
+      shortTitle: "APPS",
+      subtitle: "User-facing tools & creation studios",
+      icon: Icons.apps,
+      defaultExpandedInNormalMode: true,
+    ),
+    AppCategoryMeta(
+      category: AppModuleCategory.systemEngine,
+      title: "SYSTEM & ENGINE",
+      shortTitle: "SYS",
+      subtitle: "Core orchestration, telemetry, security & exports",
+      icon: Icons.settings_suggest,
+      defaultExpandedInNormalMode: false,
+    ),
+  ];
+
   static const List<AppModuleMeta> allModules = [
-    // Core & Architecture
+    // =========================================================================
+    // 1. WORKSPACE & APPS
+    // =========================================================================
+    AppModuleMeta(
+      module: AppModule.taskAgentOrchestration,
+      title: "Project Task Agent",
+      code: "TASK-AGENT",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.smart_toy,
+      description: "Task automation, multi-agent swarm & workflow orchestration",
+    ),
+    AppModuleMeta(
+      module: AppModule.mobileSim,
+      title: "Mobile Simulator",
+      code: "FLUTTER-SIM",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.smartphone,
+      description: "In-OS Flutter app builder with live interactive preview & hot reload",
+    ),
+    AppModuleMeta(
+      module: AppModule.characterVideoStudio,
+      title: "Character & Video Studio",
+      code: "VIDEO-STUDIO",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.movie_creation,
+      description: "AI avatars, character rigging, models & motion timeline editor",
+    ),
+    AppModuleMeta(
+      module: AppModule.cadMcpStudio,
+      title: "3D CAD Studio",
+      code: "CAD-STUDIO",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.view_in_ar,
+      description: "3D architectural design, spatial wireframe mesh & MCP tooling",
+    ),
+    AppModuleMeta(
+      module: AppModule.gameCanvasEngine,
+      title: "Game & Canvas Engine",
+      code: "CANVAS-60FPS",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.videogame_asset,
+      description: "60 FPS custom painter physics simulator, particles & console",
+    ),
+    AppModuleMeta(
+      module: AppModule.aiParticleFace,
+      title: "AI Particle Face",
+      code: "VOICE-CORE",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.blur_circular,
+      description: "Reactive voice interaction particle core & acoustic avatar state",
+    ),
+    AppModuleMeta(
+      module: AppModule.avionicsHud,
+      title: "Avionics HUD",
+      code: "AVIONICS-HUD",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.radar,
+      description: "Tactical flight display, vector attitude & live visual monitoring",
+    ),
+    AppModuleMeta(
+      module: AppModule.aiAgentConsole,
+      title: "AI Agent Chat / Console",
+      code: "AGENT-CHAT",
+      category: AppModuleCategory.workspaceApps,
+      icon: Icons.forum,
+      description: "Conversational AI chat, prompt studio & voice command console",
+    ),
+
+    // =========================================================================
+    // 2. SYSTEM & ENGINE
+    // =========================================================================
     AppModuleMeta(
       module: AppModule.jarvisCore,
       title: "Jarvis Core",
       code: "JARVIS-01",
-      category: AppModuleCategory.coreArchitecture,
+      category: AppModuleCategory.systemEngine,
       icon: Icons.psychology,
-      description: "Central AI Command Center, acoustic voice bus & master directive orchestration",
+      description: "Central command routing, cognitive bus & master directive control",
     ),
     AppModuleMeta(
       module: AppModule.blueprint,
-      title: "Blueprint Suite",
+      title: "Blueprint",
       code: "BLUEPRINT-7L",
-      category: AppModuleCategory.coreArchitecture,
+      category: AppModuleCategory.systemEngine,
       icon: Icons.layers,
-      description: "7-Layer Holographic Microkernel architecture & IPC contract visualizer",
+      description: "7-layer holographic microkernel architecture & AI core streaming",
     ),
     AppModuleMeta(
       module: AppModule.secondBrain,
       title: "Second Brain",
       code: "BRAIN-GRAPH",
-      category: AppModuleCategory.coreArchitecture,
+      category: AppModuleCategory.systemEngine,
       icon: Icons.hub,
-      description: "Node-based semantic knowledge graph with real-time vector memory clustering",
-    ),
-
-    // AI & Workflows
-    AppModuleMeta(
-      module: AppModule.taskAgentOrchestration,
-      title: "Agent Swarm",
-      code: "SWARM-ORCH",
-      category: AppModuleCategory.aiWorkflows,
-      icon: Icons.smart_toy,
-      description: "Multi-agent sentinel swarm (MCP Master, Memory Hive, Shield, Voice, Forge)",
+      description: "Graph canvas, semantic knowledge routing & vector memory clustering",
     ),
     AppModuleMeta(
       module: AppModule.hybridBackend,
-      title: "Hybrid Backend",
-      code: "BACKEND-HYBRID",
-      category: AppModuleCategory.aiWorkflows,
+      title: "Hybrid Backend Manager",
+      code: "BACKEND-HYB",
+      category: AppModuleCategory.systemEngine,
       icon: Icons.alt_route,
-      description: "Tri-engine dispatcher: Groq LPU (18ms), Gemini 1.5 Pro, and local Ollama fallback",
+      description: "Failover manager across Groq LPU, Gemini Flash & local Ollama models",
     ),
     AppModuleMeta(
       module: AppModule.promptCicd,
       title: "Prompt CI/CD",
       code: "PROMPT-CI",
-      category: AppModuleCategory.aiWorkflows,
+      category: AppModuleCategory.systemEngine,
       icon: Icons.rule,
-      description: "Deterministic prompt regression test sandbox with pass rate benchmarks",
-    ),
-
-    // Development & Creation
-    AppModuleMeta(
-      module: AppModule.mobileSim,
-      title: "Mobile Sim",
-      code: "FLUTTER-DEV",
-      category: AppModuleCategory.developmentCreation,
-      icon: Icons.smartphone,
-      description: "In-OS Flutter app builder with live interactive smartphone viewport & hot reload",
-    ),
-    AppModuleMeta(
-      module: AppModule.gameCanvasEngine,
-      title: "Game & Canvas",
-      code: "CANVAS-60FPS",
-      category: AppModuleCategory.developmentCreation,
-      icon: Icons.videogame_asset,
-      description: "60 FPS custom painter physics engine with orbital particles & gravity simulation",
-    ),
-    AppModuleMeta(
-      module: AppModule.cadMcpStudio,
-      title: "3D CAD / MCP",
-      code: "CAD-STUDIO",
-      category: AppModuleCategory.developmentCreation,
-      icon: Icons.view_in_ar,
-      description: "3D CAD Habitation Dome & orbital vector wireframe generator with MCP tooling",
-    ),
-
-    // Security & Networking
-    AppModuleMeta(
-      module: AppModule.wifiAuditor,
-      title: "Wi-Fi Auditor",
-      code: "NETSEC-WLAN",
-      category: AppModuleCategory.securityNetworking,
-      icon: Icons.wifi_tethering,
-      description: "Real-time 802.11 netsec packet monitor, BSSID signal matrix & rogue AP defense",
-    ),
-    AppModuleMeta(
-      module: AppModule.securitySandbox,
-      title: "KMS Sandbox",
-      code: "KMS-ENCLAVE",
-      category: AppModuleCategory.securityNetworking,
-      icon: Icons.security,
-      description: "TPM 2.0 enclave, zero-trust token sandbox & Kyber-768 quantum cryptographic checks",
+      description: "Prompt regression testing, evaluation suites & stability checks",
     ),
     AppModuleMeta(
       module: AppModule.grpcEventBus,
       title: "gRPC Event Bus",
       code: "GRPC-BUS",
-      category: AppModuleCategory.securityNetworking,
+      category: AppModuleCategory.systemEngine,
       icon: Icons.cable,
-      description: "High-throughput protobuf pub/sub stream inspector and agent channel broker",
+      description: "Protobuf pub/sub event stream inspector & real-time agent logs",
+    ),
+    AppModuleMeta(
+      module: AppModule.capabilityRegistry,
+      title: "Capability Registry",
+      code: "CAP-REGISTRY",
+      category: AppModuleCategory.systemEngine,
+      icon: Icons.verified_user,
+      description: "RPC actions, scoped agent permissions & capability policy ledger",
+    ),
+    AppModuleMeta(
+      module: AppModule.wifiAuditor,
+      title: "Wi-Fi Auditing",
+      code: "NETSEC-WLAN",
+      category: AppModuleCategory.systemEngine,
+      icon: Icons.wifi_tethering,
+      description: "802.11 network scan, BSSID signal matrix & rogue AP defense",
+    ),
+    AppModuleMeta(
+      module: AppModule.securitySandbox,
+      title: "Security Sandbox",
+      code: "KMS-SANDBOX",
+      category: AppModuleCategory.systemEngine,
+      icon: Icons.security,
+      description: "Zero-trust firewall, KMS enclave tokens & Merkle Chain audit log",
     ),
     AppModuleMeta(
       module: AppModule.handoffBundle,
       title: "Handoff Bundle",
       code: "BUNDLE-ZIP",
-      category: AppModuleCategory.securityNetworking,
+      category: AppModuleCategory.systemEngine,
       icon: Icons.inventory_2,
-      description: "Cross-platform export manager, source file tree viewer & ZIP handoff archiver",
+      description: "Cross-platform ZIP export, source file tree & handoff archiver",
     ),
   ];
+
+  static List<AppModuleMeta> get workspaceModules => allModules
+      .where((m) => m.category == AppModuleCategory.workspaceApps)
+      .toList(growable: false);
+
+  static List<AppModuleMeta> get systemModules => allModules
+      .where((m) => m.category == AppModuleCategory.systemEngine)
+      .toList(growable: false);
+
+  static List<AppModuleMeta> modulesForCategory(AppModuleCategory category) {
+    return allModules.where((m) => m.category == category).toList(growable: false);
+  }
+
+  static List<AppModuleMeta> modulesForFilter(ModuleFilter filter) {
+    switch (filter) {
+      case ModuleFilter.all:
+        return allModules;
+      case ModuleFilter.workspaceApps:
+        return workspaceModules;
+      case ModuleFilter.systemEngine:
+        return systemModules;
+    }
+  }
+
+  static List<AppCategoryMeta> categoriesForFilter(ModuleFilter filter) {
+    switch (filter) {
+      case ModuleFilter.all:
+        return allCategories;
+      case ModuleFilter.workspaceApps:
+        return allCategories
+            .where((c) => c.category == AppModuleCategory.workspaceApps)
+            .toList(growable: false);
+      case ModuleFilter.systemEngine:
+        return allCategories
+            .where((c) => c.category == AppModuleCategory.systemEngine)
+            .toList(growable: false);
+    }
+  }
+
+  static AppCategoryMeta getCategoryMeta(AppModuleCategory category) {
+    return allCategories.firstWhere(
+      (c) => c.category == category,
+      orElse: () => allCategories.first,
+    );
+  }
 
   static AppModuleMeta getModuleMeta(AppModule module) {
     return allModules.firstWhere(

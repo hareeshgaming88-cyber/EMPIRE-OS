@@ -8,6 +8,7 @@ import '../providers/os_state_provider.dart';
 import '../providers/telemetry_provider.dart';
 import '../modules/module_router.dart';
 import 'widgets/cyber_widgets.dart';
+import 'widgets/module_filter_bar.dart';
 
 class HUDView extends StatefulWidget {
   const HUDView({Key? key}) : super(key: key);
@@ -19,6 +20,7 @@ class HUDView extends StatefulWidget {
 class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
   late AnimationController _radarController;
   final TextEditingController _terminalController = TextEditingController();
+  bool _showModuleGrid = false;
 
   @override
   void initState() {
@@ -59,7 +61,10 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
         children: [
           // Cyberpunk Background Circuit Grid
           CustomPaint(
-            size: const Size(AppConstants.fixedDesktopWidth, AppConstants.fixedDesktopHeight),
+            size: const Size(
+              AppConstants.fixedDesktopWidth,
+              AppConstants.fixedDesktopHeight,
+            ),
             painter: CyberGridPainter(),
           ),
 
@@ -77,16 +82,27 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
                 Expanded(
                   child: Row(
                     children: [
-                      // Left Module Navigation Dock
+                      // Left Segregated Module Navigation Dock
                       _buildLeftNavDock(os),
 
                       const SizedBox(width: 10),
 
-                      // Center Stage: Active Module View
+                      // Center Stage: Filter Bar + Active Module (or Grouped Grid)
                       Expanded(
-                        child: ModuleRouter(
-                          module: os.activeModule,
-                          isHud: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildStageFilterHeader(os),
+                            const SizedBox(height: 8),
+                            Expanded(
+                              child: _showModuleGrid
+                                  ? _buildGroupedHudDashboard(os)
+                                  : ModuleRouter(
+                                      module: os.activeModule,
+                                      isHud: true,
+                                    ),
+                            ),
+                          ],
                         ),
                       ),
 
@@ -110,7 +126,152 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _buildTopHUDBar(BuildContext context, OSStateProvider os, dynamic telemetry) {
+  Widget _buildStageFilterHeader(OSStateProvider os) {
+    final activeMeta = os.activeModuleMeta;
+    final activeGroup = AppConstants.getCategoryMeta(activeMeta.category);
+    final isSystem = activeMeta.category == AppModuleCategory.systemEngine;
+    final groupAccent =
+        isSystem ? CyberpunkTheme.neonAmber : CyberpunkTheme.neonCyan;
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ModuleFilterBar(
+          activeFilter: os.moduleFilter,
+          onChanged: os.setModuleFilter,
+          isHud: true,
+          compact: false,
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            CyberBadge(
+              label: "${activeGroup.shortTitle} // ${activeMeta.code}",
+              color: groupAccent,
+              icon: activeMeta.icon,
+            ),
+            CyberButton(
+              label: _showModuleGrid ? "ACTIVE VIEW" : "MODULE GRID",
+              icon: _showModuleGrid ? Icons.open_in_full : Icons.apps,
+              color: _showModuleGrid
+                  ? CyberpunkTheme.neonGreen
+                  : CyberpunkTheme.neonCyan,
+              isSmall: true,
+              isPrimary: _showModuleGrid,
+              onPressed: () =>
+                  setState(() => _showModuleGrid = !_showModuleGrid),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGroupedHudDashboard(OSStateProvider os) {
+    final categories = AppConstants.categoriesForFilter(os.moduleFilter);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: CyberpunkTheme.hudCardDecoration(
+        borderColor: CyberpunkTheme.neonCyan.withOpacity(0.32),
+        bgColor: CyberpunkTheme.panelBg.withOpacity(0.92),
+      ),
+      child: ListView(
+        children: categories.map((cat) {
+          final modules = AppConstants.modulesForCategory(cat.category);
+          final isSystem = cat.category == AppModuleCategory.systemEngine;
+          final accent =
+              isSystem ? CyberpunkTheme.neonAmber : CyberpunkTheme.neonCyan;
+
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ModuleGroupHeader(
+                  meta: cat,
+                  count: modules.length,
+                  isExpanded: true,
+                  isHud: true,
+                ),
+                Divider(color: accent.withOpacity(0.28), height: 10),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: modules.map((m) {
+                    final isSel = os.activeModule == m.module;
+                    return InkWell(
+                      onTap: () {
+                        os.setActiveModule(m.module);
+                        setState(() => _showModuleGrid = false);
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 286,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isSel
+                              ? accent.withOpacity(0.18)
+                              : Colors.black.withOpacity(0.42),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isSel ? accent : accent.withOpacity(0.28),
+                            width: isSel ? 1.4 : 1.0,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(m.icon, size: 17, color: accent),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    m.title,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'monospace',
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              m.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 9.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildTopHUDBar(
+      BuildContext context, OSStateProvider os, dynamic telemetry) {
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -128,13 +289,14 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: CyberpunkTheme.neonCyan),
             ),
-            child: const Icon(Icons.shield, color: CyberpunkTheme.neonCyan, size: 18),
+            child: const Icon(Icons.shield,
+                color: CyberpunkTheme.neonCyan, size: 18),
           ),
           const SizedBox(width: 10),
-          Column(
+          const Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: const [
+            children: [
               Text(
                 "EMPIRE OS // QUANTIX",
                 style: TextStyle(
@@ -147,7 +309,8 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
               ),
               Text(
                 "TACTICAL CYBERPUNK AI OPERATING SYSTEM • v4.6 PRO",
-                style: TextStyle(color: Colors.white54, fontSize: 8.5, fontFamily: 'monospace'),
+                style: TextStyle(
+                    color: Colors.white54, fontSize: 8.5, fontFamily: 'monospace'),
               ),
             ],
           ),
@@ -187,14 +350,16 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
             decoration: BoxDecoration(
               color: Colors.black.withOpacity(0.6),
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: CyberpunkTheme.neonCyan.withOpacity(0.5)),
+              border: Border.all(
+                  color: CyberpunkTheme.neonCyan.withOpacity(0.5)),
             ),
             child: Row(
               children: [
                 GestureDetector(
                   onTap: () => os.setViewMode(ViewMode.hud),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 5),
                     decoration: BoxDecoration(
                       color: CyberpunkTheme.neonCyan,
                       borderRadius: BorderRadius.circular(16),
@@ -205,8 +370,8 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
                         ),
                       ],
                     ),
-                    child: Row(
-                      children: const [
+                    child: const Row(
+                      children: [
                         Icon(Icons.radar, color: Colors.black, size: 13),
                         SizedBox(width: 6),
                         Text(
@@ -225,14 +390,16 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
                 GestureDetector(
                   onTap: () => os.setViewMode(ViewMode.normalApp),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 5),
                     decoration: BoxDecoration(
                       color: Colors.transparent,
                       borderRadius: BorderRadius.circular(16),
                     ),
-                    child: Row(
-                      children: const [
-                        Icon(Icons.dashboard_customize, color: Colors.white60, size: 13),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.dashboard_customize,
+                            color: Colors.white60, size: 13),
                         SizedBox(width: 6),
                         Text(
                           "NORMAL APP",
@@ -256,54 +423,96 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
   }
 
   Widget _buildLeftNavDock(OSStateProvider os) {
+    final categories = AppConstants.categoriesForFilter(os.moduleFilter);
+
     return Container(
-      width: 68,
+      width: 72,
       padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: CyberpunkTheme.hudCardDecoration(
         borderColor: CyberpunkTheme.neonCyan.withOpacity(0.3),
         bgColor: CyberpunkTheme.panelBg.withOpacity(0.85),
       ),
-      child: Column(
-        children: [
-          ...AppConstants.allModules.map((m) {
-            final isSel = os.activeModule == m.module;
-            return Tooltip(
-              message: "${m.title} (${m.code})",
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: InkWell(
-                  onTap: () => os.setActiveModule(m.module),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    width: 48,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: isSel ? CyberpunkTheme.neonCyan.withOpacity(0.2) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isSel ? CyberpunkTheme.neonCyan : Colors.transparent,
-                        width: 1.2,
-                      ),
-                      boxShadow: isSel
-                          ? [
-                              BoxShadow(
-                                color: CyberpunkTheme.neonCyan.withOpacity(0.3),
-                                blurRadius: 10,
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Icon(
-                      m.icon,
-                      color: isSel ? CyberpunkTheme.neonCyan : Colors.white54,
-                      size: 19,
-                    ),
+      child: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        children: categories.map((cat) {
+          final isSystem = cat.category == AppModuleCategory.systemEngine;
+          final accent =
+              isSystem ? CyberpunkTheme.neonAmber : CyberpunkTheme.neonCyan;
+          final modules = AppConstants.modulesForCategory(cat.category);
+
+          return Column(
+            children: [
+              // Compact Group Section Marker
+              Container(
+                margin: const EdgeInsets.only(top: 4, bottom: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accent.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: accent.withOpacity(0.45)),
+                ),
+                child: Text(
+                  cat.shortTitle,
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'monospace',
+                    letterSpacing: 0.8,
                   ),
                 ),
               ),
-            );
-          }).toList(),
-        ],
+              ...modules.map((m) {
+                final isSel = os.activeModule == m.module;
+                return Tooltip(
+                  message: "${cat.title} • ${m.title} (${m.code})",
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2.5),
+                    child: InkWell(
+                      onTap: () {
+                        os.setActiveModule(m.module);
+                        if (_showModuleGrid) {
+                          setState(() => _showModuleGrid = false);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        width: 48,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: isSel
+                              ? accent.withOpacity(0.22)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isSel ? accent : Colors.transparent,
+                            width: 1.2,
+                          ),
+                          boxShadow: isSel
+                              ? [
+                                  BoxShadow(
+                                    color: accent.withOpacity(0.32),
+                                    blurRadius: 10,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Icon(
+                          m.icon,
+                          color: isSel ? accent : Colors.white54,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+              if (cat != categories.last)
+                Divider(color: Colors.white12, height: 14, thickness: 1),
+            ],
+          );
+        }).toList(),
       ),
     );
   }
@@ -345,17 +554,26 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
           // Real-time Telemetry Metrics
           const Text(
             "HARDWARE TELEMETRY // 60 FPS",
-            style: TextStyle(color: CyberpunkTheme.neonCyan, fontSize: 9.5, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+            style: TextStyle(
+              color: CyberpunkTheme.neonCyan,
+              fontSize: 9.5,
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
           ),
           const SizedBox(height: 6),
 
-          _telemetryBar("CPU", t.cpuUsage, 100.0, CyberpunkTheme.neonCyan, telemetryProvider.cpuHistory),
+          _telemetryBar("CPU", t.cpuUsage, 100.0, CyberpunkTheme.neonCyan,
+              telemetryProvider.cpuHistory),
           const SizedBox(height: 6),
-          _telemetryBar("GPU", t.gpuUsage, 100.0, CyberpunkTheme.neonPink, telemetryProvider.gpuHistory),
+          _telemetryBar("GPU", t.gpuUsage, 100.0, CyberpunkTheme.neonPink,
+              telemetryProvider.gpuHistory),
           const SizedBox(height: 6),
-          _telemetryBar("RAM", t.ramUsagePercent, 100.0, CyberpunkTheme.neonAmber, telemetryProvider.ramHistory),
+          _telemetryBar("RAM", t.ramUsagePercent, 100.0,
+              CyberpunkTheme.neonAmber, telemetryProvider.ramHistory),
           const SizedBox(height: 6),
-          _telemetryBar("NET", t.networkSpeedMbps, 1000.0, CyberpunkTheme.neonGreen, telemetryProvider.netHistory),
+          _telemetryBar("NET", t.networkSpeedMbps, 1000.0,
+              CyberpunkTheme.neonGreen, telemetryProvider.netHistory),
 
           const Spacer(),
 
@@ -371,9 +589,11 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
               children: [
                 _specLine("ENCLAVE", "TPM 2.0 (SEALED)", CyberpunkTheme.neonGreen),
                 const SizedBox(height: 4),
-                _specLine("SHIELD", "${t.shield}% INTEGRITY", CyberpunkTheme.neonCyan),
+                _specLine("SHIELD", "${t.shield}% INTEGRITY",
+                    CyberpunkTheme.neonCyan),
                 const SizedBox(height: 4),
-                _specLine("THERMAL", "${t.temperatureCelsius}°C NOMINAL", CyberpunkTheme.neonAmber),
+                _specLine("THERMAL", "${t.temperatureCelsius}°C NOMINAL",
+                    CyberpunkTheme.neonAmber),
               ],
             ),
           ),
@@ -382,16 +602,27 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _telemetryBar(String label, double val, double max, Color color, List<double> history) {
+  Widget _telemetryBar(String label, double val, double max, Color color,
+      List<double> history) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(label, style: const TextStyle(color: Colors.white60, fontSize: 9.5, fontFamily: 'monospace')),
-            Text("${val.toStringAsFixed(1)}${max == 1000.0 ? ' Mbps' : '%'}",
-                style: TextStyle(color: color, fontSize: 9.5, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+            Text(label,
+                style: const TextStyle(
+                    color: Colors.white60,
+                    fontSize: 9.5,
+                    fontFamily: 'monospace')),
+            Text(
+              "${val.toStringAsFixed(1)}${max == 1000.0 ? ' Mbps' : '%'}",
+              style: TextStyle(
+                  color: color,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'monospace'),
+            ),
           ],
         ),
         const SizedBox(height: 3),
@@ -409,7 +640,8 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
           height: 16,
           child: CustomPaint(
             size: const Size(double.infinity, 16),
-            painter: TelemetrySparklinePainter(values: history, color: color, max: max),
+            painter:
+                TelemetrySparklinePainter(values: history, color: color, max: max),
           ),
         ),
       ],
@@ -420,8 +652,15 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(k, style: const TextStyle(color: Colors.white38, fontSize: 9, fontFamily: 'monospace')),
-        Text(v, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'monospace')),
+        Text(k,
+            style: const TextStyle(
+                color: Colors.white38, fontSize: 9, fontFamily: 'monospace')),
+        Text(v,
+            style: TextStyle(
+                color: color,
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+                fontFamily: 'monospace')),
       ],
     );
   }
@@ -438,7 +677,6 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
       ),
       child: Column(
         children: [
-          // Logs output scroll
           Expanded(
             child: ListView.builder(
               reverse: true,
@@ -463,22 +701,33 @@ class _HUDViewState extends State<HUDView> with SingleTickerProviderStateMixin {
               },
             ),
           ),
-
-          // Input Line
           Row(
             children: [
-              const Text("root@empire-os:~#", style: TextStyle(color: CyberpunkTheme.neonGreen, fontSize: 11, fontFamily: 'monospace', fontWeight: FontWeight.bold)),
+              const Text(
+                "root@empire-os:~#",
+                style: TextStyle(
+                  color: CyberpunkTheme.neonGreen,
+                  fontSize: 11,
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: SizedBox(
                   height: 24,
                   child: TextField(
                     controller: _terminalController,
-                    style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace'),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontFamily: 'monospace'),
                     decoration: const InputDecoration(
                       border: InputBorder.none,
-                      hintText: "Type tactical command (e.g. nav to WP-BETA, boost energy, audit kms)...",
-                      hintStyle: TextStyle(color: Colors.white24, fontSize: 10),
+                      hintText:
+                          "Type tactical command (e.g. nav to WP-BETA, boost energy, audit kms)...",
+                      hintStyle:
+                          TextStyle(color: Colors.white24, fontSize: 10),
                       isDense: true,
                     ),
                     onSubmitted: _onTerminalSubmit,
@@ -518,11 +767,11 @@ class RadarSweepPainter extends CustomPainter {
     canvas.drawCircle(center, radius * 0.66, circlePaint);
     canvas.drawCircle(center, radius * 0.33, circlePaint);
 
-    // Crosshairs
-    canvas.drawLine(Offset(center.dx, 0), Offset(center.dx, size.height), circlePaint);
-    canvas.drawLine(Offset(0, center.dy), Offset(size.width, center.dy), circlePaint);
+    canvas.drawLine(
+        Offset(center.dx, 0), Offset(center.dx, size.height), circlePaint);
+    canvas.drawLine(
+        Offset(0, center.dy), Offset(size.width, center.dy), circlePaint);
 
-    // Sweeping beam shader
     final sweepPaint = Paint()
       ..shader = SweepGradient(
         startAngle: 0.0,
@@ -537,10 +786,15 @@ class RadarSweepPainter extends CustomPainter {
 
     canvas.drawCircle(center, radius, sweepPaint);
 
-    // Simulated blips
     final blipPaint = Paint()..color = CyberpunkTheme.neonGreen;
-    canvas.drawCircle(Offset(center.dx + radius * 0.4, center.dy - radius * 0.3), 3.0, blipPaint);
-    canvas.drawCircle(Offset(center.dx - radius * 0.5, center.dy + radius * 0.2), 2.5, blipPaint);
+    canvas.drawCircle(
+        Offset(center.dx + radius * 0.4, center.dy - radius * 0.3),
+        3.0,
+        blipPaint);
+    canvas.drawCircle(
+        Offset(center.dx - radius * 0.5, center.dy + radius * 0.2),
+        2.5,
+        blipPaint);
   }
 
   @override
