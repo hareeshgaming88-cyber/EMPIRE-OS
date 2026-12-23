@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package quantix.eventbus.v1;
+
+option java_package = "com.quantix.brain.eventbus.v1";
+option java_outer_classname = "EventBusProto";
+option objc_class_prefix = "QEB";
+
+// Operational Log Level
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  DEBUG = 1;
+  INFO = 2;
+  WARN = 3;
+  ERROR = 4;
+  STREAM = 5;
+}
+
+// Agent Operating Status
+enum AgentActivityState {
+  AGENT_STATE_UNSPECIFIED = 0;
+  IDLE = 1;
+  THINKING = 2;
+  WORKING = 3;
+  OFFLINE = 4;
+}
+
+// Core Bus Event
+message Event {
+  string id = 1;
+  string type = 2;
+  string source_agent = 3;
+  string payload = 4; // JSON or serialized UTF-8 payload
+  int64 timestamp = 5; // Epoch timestamp in milliseconds
+  map<string, string> metadata = 6;
+}
+
+// Command sent to a target specialized agent
+message Command {
+  string command_id = 1;
+  string target_agent = 2; // Security, Memory, MCP, Voice, App Factory
+  string action = 3;       // e.g. "kms_audit", "defragmentation", "orchestration"
+  map<string, string> params = 4;
+  int64 timeout_ms = 5;
+  int64 timestamp = 6;
+}
+
+// Execution response for an agent command
+message CommandResult {
+  bool success = 1;
+  string command_id = 2;
+  string target_agent = 3;
+  string action = 4;
+  string status = 5;        // "SUCCESS", "FAILED", "RUNNING"
+  string result_payload = 6;
+  int64 duration_ms = 7;
+  string error_message = 8;
+  int32 tokens_generated = 9;
+}
+
+// Telemetry & Real-Time Token Log Entry
+message LogEntry {
+  string entry_id = 1;
+  LogLevel level = 2;
+  string message = 3;
+  int32 tokens = 4;
+  string time = 5; // Formatted HH:mm:ss or ISO8601
+  string source_agent = 6;
+  string raw_token = 7;
+}
+
+// Subscription filter request
+message SubscriptionRequest {
+  string client_id = 1;
+  repeated string agent_filter = 2;
+  repeated string event_types = 3;
+}
+
+// Log streaming subscription request
+message LogSubscriptionRequest {
+  string client_id = 1;
+  LogLevel min_level = 2;
+  string target_agent = 3;
+}
+
+// Acknowledgement for published events
+message Ack {
+  bool success = 1;
+  string event_id = 2;
+  string message = 3;
+  int64 timestamp = 4;
+}
+
+// Agent Status Update Event
+message AgentStatusNotification {
+  string agent_name = 1;
+  string callsign = 2;
+  AgentActivityState state = 3;
+  string current_action = 4;
+  int64 timestamp = 5;
+}
+
+// Quantix Brain gRPC Event Bus Service
+service EventBusService {
+  // Publishes an asynchronous event to the bus
+  rpc PublishEvent(Event) returns (Ack);
+
+  // Subscribes to event stream based on filter
+  rpc SubscribeEvents(SubscriptionRequest) returns (stream Event);
+
+  // Executes a synchronous or agentic command with targeted execution
+  rpc ExecuteCommand(Command) returns (CommandResult);
+
+  // Streams live telemetry and token-by-token logs for UI log viewers
+  rpc SubscribeLogs(LogSubscriptionRequest) returns (stream LogEntry);
+
+  // Streams real-time agent status changes for UI status chips
+  rpc SubscribeAgentStatus(SubscriptionRequest) returns (stream AgentStatusNotification);
+}

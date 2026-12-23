@@ -1,0 +1,6 @@
+{
+  "name": "Empire OS — AI Master Brain & Cyberpunk HUD",
+  "description": "Next-generation AI orchestration platform with Claude Fable Engine adapter, Network Security & Wi-Fi Auditing suite (industry/netsec), Jarvis Core, Master Blueprint: Hybrid Backend, Orbital Node Dashboard, 60 FPS Game Engine, Video Studio, Mobile Simulator, Task Agent, and 3D MCP Studio.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

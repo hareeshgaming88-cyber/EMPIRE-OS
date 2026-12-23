@@ -1,0 +1,463 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    /* Obsidian & Deep Slate Canvas */
+    --canvas-bg: #030712;
+    --canvas-surface: #0b0f19;
+    --canvas-subtle: #111827;
+
+    /* Apple Vision Pro / Lucid Motors Frosted Glass Surfaces */
+    --vision-glass-bg: rgba(15, 23, 42, 0.55);
+    --vision-glass-border: rgba(255, 255, 255, 0.08);
+    --vision-glass-highlight: rgba(255, 255, 255, 0.22);
+    
+    /* Refined, Non-Screaming Accent Palette */
+    --accent-cyan: #38bdf8;
+    --accent-cyan-subtle: rgba(56, 189, 248, 0.15);
+    --accent-cyan-glow: rgba(56, 189, 248, 0.25);
+    --accent-violet: #a855f7;
+    --accent-violet-subtle: rgba(168, 85, 247, 0.15);
+    --accent-violet-glow: rgba(168, 85, 247, 0.25);
+    --accent-emerald: #34d399;
+    
+    /* Typography & Legibility */
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+    background-color: #030712;
+    color: #f1f5f9;
+    overflow-x: hidden;
+    letter-spacing: -0.01em;
+  }
+
+  /* Unify display typography to clean, balanced geometric sans */
+  .font-hud {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+    letter-spacing: -0.015em;
+  }
+
+  /* Strictly reserve mono for code and tabular telemetry data */
+  .font-mono-tech {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-tech-label {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: 0.02em;
+  }
+}
+
+/* =========================================================================
+   1. VISION PRO GLASSMORPHISM & SPECULAR LIGHTING (REFINED & SUBTLE)
+   ========================================================================= */
+
+.vision-glass {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.02) 100%), rgba(11, 15, 25, 0.65);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 
+    0 20px 50px -10px rgba(0, 0, 0, 0.65),
+    0 1px 1px 0 rgba(255, 255, 255, 0.08) inset,
+    0 -1px 2px 0 rgba(0, 0, 0, 0.4) inset;
+  position: relative;
+}
+
+.vision-floating-glass {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%), rgba(11, 15, 26, 0.75);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 
+    0 24px 60px -12px rgba(0, 0, 0, 0.8),
+    0 1px 1.5px 0 rgba(255, 255, 255, 0.15) inset,
+    0 -1px 2px 0 rgba(0, 0, 0, 0.5) inset;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vision-floating-glass:hover {
+  border-top-color: rgba(255, 255, 255, 0.4);
+  box-shadow: 
+    0 30px 70px -10px rgba(0, 0, 0, 0.85),
+    0 0 24px rgba(56, 189, 248, 0.15),
+    0 1px 2px 0 rgba(255, 255, 255, 0.25) inset;
+  transform: translateY(-1.5px);
+}
+
+.vision-card {
+  border-radius: 1.25rem;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.01) 100%), rgba(11, 15, 25, 0.6);
+  backdrop-filter: blur(24px) saturate(175%);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 
+    0 16px 40px -8px rgba(0, 0, 0, 0.55),
+    0 1px 1px 0 rgba(255, 255, 255, 0.08) inset;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vision-card:hover {
+  border-top-color: rgba(255, 255, 255, 0.35);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: 
+    0 22px 50px -6px rgba(0, 0, 0, 0.65),
+    0 0 20px rgba(56, 189, 248, 0.12),
+    0 1px 1.5px 0 rgba(255, 255, 255, 0.16) inset;
+  transform: translateY(-1px);
+}
+
+/* =========================================================================
+   2. REFINED FROSTED GLASS BUTTONS (APPLE & NOTHING OS POLISH)
+   ========================================================================= */
+
+.liquid-btn-violet {
+  position: relative;
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.3) 0%, rgba(124, 58, 237, 0.5) 100%);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  border-top: 1px solid rgba(255, 255, 255, 0.4);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 
+    0 4px 16px rgba(124, 58, 237, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+.liquid-btn-violet:hover {
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.45) 0%, rgba(124, 58, 237, 0.65) 100%);
+  border-color: rgba(168, 85, 247, 0.55);
+  border-top-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 
+    0 6px 24px rgba(124, 58, 237, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transform: translateY(-1px);
+}
+
+.liquid-btn-violet:active {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+.liquid-btn-cyan {
+  position: relative;
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.25) 0%, rgba(14, 165, 233, 0.45) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-top: 1px solid rgba(255, 255, 255, 0.45);
+  color: #f8fafc;
+  font-weight: 600;
+  box-shadow: 
+    0 4px 16px rgba(14, 165, 233, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+.liquid-btn-cyan:hover {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.4) 0%, rgba(14, 165, 233, 0.6) 100%);
+  border-color: rgba(56, 189, 248, 0.55);
+  border-top-color: rgba(255, 255, 255, 0.65);
+  box-shadow: 
+    0 6px 24px rgba(14, 165, 233, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  transform: translateY(-1px);
+}
+
+.liquid-btn-cyan:active {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+.liquid-btn-glass {
+  position: relative;
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  color: #e2e8f0;
+  font-weight: 500;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.liquid-btn-glass:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+  border-top-color: rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.liquid-btn-glass:active {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+/* =========================================================================
+   3. CALM, REFINED ACCENT UTILITIES
+   ========================================================================= */
+
+.neon-glow-violet {
+  text-shadow: 0 0 12px rgba(168, 85, 247, 0.4);
+}
+
+.neon-glow-cyan {
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.4);
+}
+
+.neon-border-violet {
+  border-color: rgba(168, 85, 247, 0.35);
+  box-shadow: 0 0 15px rgba(168, 85, 247, 0.15);
+}
+
+.neon-border-cyan {
+  border-color: rgba(56, 189, 248, 0.35);
+  box-shadow: 0 0 15px rgba(56, 189, 248, 0.15);
+}
+
+.neon-border-dual {
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.12);
+}
+
+/* =========================================================================
+   4. DYNAMIC AMBIENT LIGHTING BACKGROUND & REFLECTIONS
+   ========================================================================= */
+
+@keyframes ambientOrbRotate {
+  0% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  33% {
+    transform: translate(50px, -40px) scale(1.15);
+  }
+  66% {
+    transform: translate(-30px, 40px) scale(0.92);
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+}
+
+@keyframes ambientOrbRotate2 {
+  0% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  33% {
+    transform: translate(-60px, 50px) scale(1.1);
+  }
+  66% {
+    transform: translate(40px, -30px) scale(0.95);
+  }
+  100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+}
+
+.ambient-light-violet {
+  position: fixed;
+  width: 650px;
+  height: 650px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.18) 0%, rgba(124, 58, 237, 0.08) 50%, transparent 70%);
+  filter: blur(80px);
+  pointer-events: none;
+  z-index: 0;
+  animation: ambientOrbRotate 22s ease-in-out infinite;
+}
+
+.ambient-light-cyan {
+  position: fixed;
+  width: 600px;
+  height: 600px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0, 245, 255, 0.16) 0%, rgba(6, 182, 212, 0.06) 50%, transparent 70%);
+  filter: blur(80px);
+  pointer-events: none;
+  z-index: 0;
+  animation: ambientOrbRotate2 26s ease-in-out infinite;
+}
+
+/* =========================================================================
+   5. BACKWARDS-COMPATIBLE ENHANCED UTILITIES (Holo-panel & Cyber-card)
+   ========================================================================= */
+
+.holo-panel {
+  background: var(--vision-glass-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--vision-border-subtle);
+  border-top: 1px solid var(--vision-border-specular);
+  box-shadow: var(--vision-shadow-panel), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  position: relative;
+  border-radius: 1.25rem;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.holo-panel-orange {
+  background: var(--vision-glass-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(249, 115, 22, 0.25);
+  border-top: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  position: relative;
+  border-radius: 1.25rem;
+}
+
+.cyber-card {
+  background: var(--vision-glass-bg);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--vision-border-subtle);
+  border-top: 1px solid var(--vision-border-specular);
+  box-shadow: var(--vision-shadow-card);
+  border-radius: 1rem;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cyber-card:hover {
+  background: rgba(22, 19, 44, 0.72);
+  border-color: rgba(255, 255, 255, 0.18);
+  border-top-color: rgba(255, 255, 255, 0.32);
+  transform: translateY(-2px);
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.55), 0 0 20px rgba(168, 85, 247, 0.08);
+}
+
+.cyber-card-active {
+  background: rgba(26, 20, 52, 0.85);
+  backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  border-top: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: 
+    0 20px 50px rgba(0, 0, 0, 0.6),
+    0 0 30px rgba(168, 85, 247, 0.18);
+  border-radius: 1rem;
+}
+
+/* =========================================================================
+   6. HUD & ANIMATED WIDGET KEYFRAMES
+   ========================================================================= */
+
+@keyframes jarvisOrbPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 
+      0 0 24px rgba(168, 85, 247, 0.4),
+      0 0 48px rgba(168, 85, 247, 0.2),
+      0 0 72px rgba(56, 189, 248, 0.15),
+      inset 0 0 25px rgba(56, 189, 248, 0.3),
+      inset 0 0 50px rgba(168, 85, 247, 0.5);
+  }
+  50% {
+    transform: scale(1.03);
+    box-shadow: 
+      0 0 32px rgba(56, 189, 248, 0.45),
+      0 0 60px rgba(56, 189, 248, 0.25),
+      0 0 85px rgba(168, 85, 247, 0.2),
+      inset 0 0 30px rgba(192, 132, 252, 0.4),
+      inset 0 0 60px rgba(56, 189, 248, 0.5);
+  }
+}
+
+@keyframes orbitRotate1 {
+  0% { transform: rotateX(65deg) rotateY(15deg) rotateZ(0deg); }
+  100% { transform: rotateX(65deg) rotateY(15deg) rotateZ(360deg); }
+}
+
+@keyframes orbitRotate2 {
+  0% { transform: rotateX(-50deg) rotateY(-25deg) rotateZ(360deg); }
+  100% { transform: rotateX(-50deg) rotateY(-25deg) rotateZ(0deg); }
+}
+
+@keyframes orbitRotate3 {
+  0% { transform: rotateX(20deg) rotateY(65deg) rotateZ(0deg); }
+  100% { transform: rotateX(20deg) rotateY(65deg) rotateZ(360deg); }
+}
+
+@keyframes orbitRotate4 {
+  0% { transform: rotateZ(0deg); }
+  100% { transform: rotateZ(-360deg); }
+}
+
+@keyframes radarSweep {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes waveBounce {
+  0%, 100% { height: 6px; opacity: 0.5; }
+  50% { height: 30px; opacity: 1; }
+}
+
+@keyframes pulseGlowRing {
+  0%, 100% { opacity: 0.35; transform: scale(0.98); }
+  50% { opacity: 0.9; transform: scale(1.03); }
+}
+
+.jarvis-orb {
+  animation: jarvisOrbPulse 4s ease-in-out infinite;
+}
+
+.orbit-ring-1 {
+  animation: orbitRotate1 9s linear infinite;
+  transform-style: preserve-3d;
+}
+
+.orbit-ring-2 {
+  animation: orbitRotate2 14s linear infinite;
+  transform-style: preserve-3d;
+}
+
+.orbit-ring-3 {
+  animation: orbitRotate3 19s linear infinite;
+  transform-style: preserve-3d;
+}
+
+.orbit-ring-4 {
+  animation: orbitRotate4 32s linear infinite;
+}
+
+.radar-sweep-hand {
+  animation: radarSweep 3s linear infinite;
+  transform-origin: center center;
+}
+
+/* Custom Vision Pro Futuristic Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(8, 7, 18, 0.85);
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.5) 0%, rgba(0, 245, 255, 0.5) 100%);
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(192, 132, 252, 0.8) 0%, rgba(0, 245, 255, 0.8) 100%);
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.6);
+}
+
+/* Perspective Cyber Grid */
+@keyframes gridMove {
+  0% { background-position: 0 0; }
+  100% { background-position: 0 40px; }
+}
+
+.cyber-grid {
+  background-image: 
+    linear-gradient(to right, rgba(168, 85, 247, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 245, 255, 0.08) 1px, transparent 1px);
+  background-size: 40px 40px;
+  animation: gridMove 20s linear infinite;
+}

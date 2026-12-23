@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Empire OS — AI Master Brain & Cyberpunk HUD</title>
+    <meta name="description" content="Next-generation AI orchestration platform with Claude Fable Engine adapter, Network Security & Wi-Fi Auditing suite (industry/netsec), Jarvis Core, Master Blueprint: Hybrid Backend, Orbital Node Dashboard, 60 FPS Game Engine, Video Studio, Mobile Simulator, Task Agent, and 3D MCP Studio." />
+    <meta property="og:title" content="Empire OS — AI Master Brain & Cyberpunk HUD" />
+    <meta property="og:description" content="Next-generation AI orchestration platform with Claude Fable Engine adapter, Network Security & Wi-Fi Auditing suite (industry/netsec), Jarvis Core, Master Blueprint: Hybrid Backend, Orbital Node Dashboard, 60 FPS Game Engine, Video Studio, Mobile Simulator, Task Agent, and 3D MCP Studio." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;800;900&family=Rajdhani:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+      (function() {
+        var errRegex = /ResizeObserver loop (completed with undelivered notifications|limit exceeded)/i;
+        var prevOnError = window.onerror;
+        window.onerror = function(msg, src, line, col, err) {
+          if (typeof msg === 'string' && errRegex.test(msg)) return true;
+          if (prevOnError) return prevOnError.apply(this, arguments);
+          return false;
+        };
+        window.addEventListener('error', function(e) {
+          if (e && e.message && errRegex.test(e.message)) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          }
+        }, true);
+      })();
+    </script>
+  </head>
+  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
