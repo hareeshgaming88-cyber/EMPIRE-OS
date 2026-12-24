@@ -7,6 +7,7 @@ import { contextFirewall, memoryValidator } from "../core/security/context_firew
 import { repoIntelligenceService } from "../core/repo_intelligence/repo_intelligence_service";
 import { videoRenderingEngine } from "../core/vision/video_rendering_engine";
 import { appHealthService, ClientHealthSnapshotInput } from "./app_health_service";
+import { actionGate, JARVIS_SAFETY_POLICY_PROMPT } from "../core/security/action_gate";
 
 export const EMPIRE_MODULES: Record<string, string> = {
   "quantix": "Launch the Quantix Brain Core.",
@@ -56,6 +57,8 @@ export function interpretCommand(userInput: string): [string | null, string | nu
 export const EMPIRE_SYSTEM_PROMPT = `
 You are Jarvis, the loyal, intelligent, and strictly honest AI companion built into Empire OS (powered by free Gemini Flash).
 
+${JARVIS_SAFETY_POLICY_PROMPT}
+
 Honesty & Self-Awareness Rules (CRITICAL — NEVER VIOLATE):
 1. Always rely on the LIVE EMPIRE OS TAB HEALTH SNAPSHOT injected into your instructions.
 2. NEVER fabricate capabilities or claim a broken, crashed, missing-API, simulated, or incomplete tab is fully working. NEVER say "all tabs are fully operational" when incomplete, degraded, missing_api, simulated, or crashed counts are greater than 0.
@@ -91,6 +94,7 @@ Supported in-tab actions:
 - project_agent: open, create_sprint_task (parameters: {"title":"..."})
 - mobile_simulator: open, flutter_hot_reload
 - diagnostics / guardian: actionType "RUN_DIAGNOSTICS", target "diagnostics", action "run_diagnostics"
+- Destructive, file-modifying, or sensitive actions (e.g., reset_game, generate_app, delete/write/modify files, firewall/countermeasures/VPN/KMS) ALWAYS require explicit user approval in the UI before executing — NEVER claim they have already run.
 Do NOT append [[EMPIRE_ACTION:...]] for pure questions, status checks, or casual chat.
 `;
 
@@ -185,6 +189,13 @@ export interface AssistantChatRequest {
   systemHealthSnapshot?: ClientHealthSnapshotInput | null;
 }
 
+export interface PendingConfirmationInfo {
+  text: string;
+  scopes: string[];
+  risk_level: "low" | "medium" | "high";
+  category: string;
+}
+
 export interface ExecutedCommandInfo {
   actionType: "NAVIGATE_WORKSPACE" | "RUN_DIAGNOSTICS" | "EXECUTE_TOOL" | "MODULE_DIRECTIVE";
   target?: string;
@@ -193,6 +204,10 @@ export interface ExecutedCommandInfo {
   summary: string;
   parameters?: Record<string, any>;
   data?: any;
+  requiresConfirmation?: boolean;
+  riskLevel?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  requiredScope?: string;
+  confirmationReason?: string;
 }
 
 export interface AssistantChatResponse {
@@ -200,10 +215,56 @@ export interface AssistantChatResponse {
   transcript?: string;
   detectedLanguage?: "english" | "malayalam" | "manglish";
   commandExecuted?: ExecutedCommandInfo;
+  pendingConfirmation?: PendingConfirmationInfo;
+  actionBlocked?: boolean;
   latencyMs: number;
   tokens: number;
   model: string;
   provider: "openai" | "gemini_flash" | "groq_lpu" | "ollama_local" | "offline_neural_core";
+}
+
+function applyActionGateToCommand(
+  command: ExecutedCommandInfo | null | undefined,
+  rawInput: string
+): {
+  command?: ExecutedCommandInfo;
+  pendingConfirmation?: PendingConfirmationInfo;
+  blockedReason?: string;
+} {
+  if (!command) return {};
+  const gate = actionGate.classifyUiCommand({
+    actionType: command.actionType,
+    target: command.target,
+    action: command.action,
+    parameters: command.parameters,
+    rawText: rawInput,
+  });
+
+  if (gate.status === "BLOCKED") {
+    return {
+      command: undefined,
+      blockedReason: gate.reason,
+    };
+  }
+
+  if (gate.status === "CONFIRMATION_REQUIRED") {
+    const gatedCommand: ExecutedCommandInfo = {
+      ...command,
+      requiresConfirmation: true,
+      riskLevel: gate.riskLevel,
+      requiredScope: gate.requiredScope,
+      confirmationReason: gate.warningMessage || gate.reason,
+    };
+    const pendingConfirmation: PendingConfirmationInfo = {
+      text: gate.warningMessage || gate.reason,
+      scopes: [gate.requiredScope],
+      risk_level: gate.riskLevel === "CRITICAL" || gate.riskLevel === "HIGH" ? "high" : "medium",
+      category: gate.category,
+    };
+    return { command: gatedCommand, pendingConfirmation };
+  }
+
+  return { command };
 }
 
 export interface AssistantAudioRequest {
@@ -676,10 +737,24 @@ export class AssistantService {
     const isExplicitSystemCommand = message.trim().startsWith('/') || message.trim().startsWith('!');
 
     if (detectedCommand && isExplicitSystemCommand) {
-      const localReply = this.generateFluidLocalResponse(message, detectedCommand, history, systemHealthSnapshot);
+      const gated = applyActionGateToCommand(detectedCommand, message);
+      if (gated.blockedReason) {
+        return {
+          reply: `[KERNEL ACTION GATE // BLOCKED] ${gated.blockedReason}`,
+          actionBlocked: true,
+          latencyMs: Date.now() - startTime,
+          tokens: 16,
+          model: "empire-action-gate-v2",
+          provider: "offline_neural_core",
+        };
+      }
+      const localReply = gated.pendingConfirmation
+        ? `[APPROVAL REQUIRED] ${gated.pendingConfirmation.text}\n\nPlease review and approve this action in the UI before Jarvis executes it.`
+        : this.generateFluidLocalResponse(message, gated.command || null, history, systemHealthSnapshot);
       return {
         reply: localReply,
-        commandExecuted: detectedCommand,
+        commandExecuted: gated.command,
+        pendingConfirmation: gated.pendingConfirmation,
         latencyMs: Date.now() - startTime,
         tokens: Math.max(20, localReply.split(/\s+/).length),
         model: "empire-neural-dialogue-v3",
@@ -882,14 +957,22 @@ export class AssistantService {
 
           if (rawReply.trim()) {
             const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
-            const finalReply = cleanReply || rawReply.trim();
-            const finalCommand = aiAction || detectedCommand || undefined;
+            const rawCommand = aiAction || detectedCommand || undefined;
+            const gated = applyActionGateToCommand(rawCommand, message);
+            const baseReply = cleanReply || rawReply.trim();
+            const finalReply = gated.blockedReason
+              ? `[KERNEL ACTION GATE // BLOCKED] ${gated.blockedReason}`
+              : gated.pendingConfirmation
+              ? `${baseReply}\n\n[APPROVAL REQUIRED] ${gated.pendingConfirmation.text}`
+              : baseReply;
             const latencyMs = Date.now() - startTime;
             memoryAgent.recordInteraction(message, finalReply).catch(console.error);
 
             return {
               reply: finalReply,
-              commandExecuted: finalCommand,
+              commandExecuted: gated.command,
+              pendingConfirmation: gated.pendingConfirmation,
+              actionBlocked: Boolean(gated.blockedReason),
               latencyMs,
               tokens: Math.max(16, finalReply.split(/\s+/).length),
               model: modelName,
@@ -905,13 +988,20 @@ export class AssistantService {
     }
 
     // Default local dialogue fallback if Gemini Flash is unreachable
-    const fallbackReply = this.generateFluidLocalResponse(message, detectedCommand, history, systemHealthSnapshot) || "Jarvis is temporarily offline — please try again shortly.";
+    const gatedFallback = applyActionGateToCommand(detectedCommand, message);
+    const fallbackReply = gatedFallback.blockedReason
+      ? `[KERNEL ACTION GATE // BLOCKED] ${gatedFallback.blockedReason}`
+      : gatedFallback.pendingConfirmation
+      ? `[APPROVAL REQUIRED] ${gatedFallback.pendingConfirmation.text}`
+      : this.generateFluidLocalResponse(message, gatedFallback.command || null, history, systemHealthSnapshot) || "Jarvis is temporarily offline — please try again shortly.";
     // Asynchronously record into persistent episodic and vector memory
     memoryAgent.recordInteraction(message, fallbackReply).catch(console.error);
 
     return {
       reply: fallbackReply,
-      commandExecuted: detectedCommand || undefined,
+      commandExecuted: gatedFallback.command,
+      pendingConfirmation: gatedFallback.pendingConfirmation,
+      actionBlocked: Boolean(gatedFallback.blockedReason),
       latencyMs: Date.now() - startTime,
       tokens: Math.max(16, fallbackReply.split(/\s+/).length),
       model: "empire-neural-dialogue-v3",
@@ -1069,18 +1159,26 @@ Tasks:
             ? "manglish"
             : "english";
 
-        const detectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
+        const rawDetectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
+        const gatedAudio = applyActionGateToCommand(rawDetectedCommand, transcript);
+        const finalAudioReply = gatedAudio.blockedReason
+          ? `[KERNEL ACTION GATE // BLOCKED] ${gatedAudio.blockedReason}`
+          : gatedAudio.pendingConfirmation
+          ? `${reply}\n\n[APPROVAL REQUIRED] ${gatedAudio.pendingConfirmation.text}`
+          : reply;
         if (transcript) {
-          memoryAgent.recordInteraction(transcript, reply).catch(console.error);
+          memoryAgent.recordInteraction(transcript, finalAudioReply).catch(console.error);
         }
 
         return {
           transcript,
           detectedLanguage,
-          reply,
-          commandExecuted: detectedCommand || undefined,
+          reply: finalAudioReply,
+          commandExecuted: gatedAudio.command,
+          pendingConfirmation: gatedAudio.pendingConfirmation,
+          actionBlocked: Boolean(gatedAudio.blockedReason),
           latencyMs: Date.now() - startTime,
-          tokens: Math.max(16, reply.split(/\s+/).length),
+          tokens: Math.max(16, finalAudioReply.split(/\s+/).length),
           model: modelName,
           provider: "gemini_flash",
         };
@@ -1138,19 +1236,27 @@ Tasks:
         const reply = cleanReply || rawReply;
         const detectedLanguage: "english" | "malayalam" | "manglish" =
           /[\u0D00-\u0D7F]/.test(reply) ? "malayalam" : parsed.language === "manglish" ? "manglish" : "english";
-        const detectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
+        const rawDetectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
+        const gatedAudioFallback = applyActionGateToCommand(rawDetectedCommand, transcript);
+        const finalFallbackReply = gatedAudioFallback.blockedReason
+          ? `[KERNEL ACTION GATE // BLOCKED] ${gatedAudioFallback.blockedReason}`
+          : gatedAudioFallback.pendingConfirmation
+          ? `${reply}\n\n[APPROVAL REQUIRED] ${gatedAudioFallback.pendingConfirmation.text}`
+          : reply;
 
         if (transcript) {
-          memoryAgent.recordInteraction(transcript, reply).catch(console.error);
+          memoryAgent.recordInteraction(transcript, finalFallbackReply).catch(console.error);
         }
 
         return {
           transcript,
           detectedLanguage,
-          reply,
-          commandExecuted: detectedCommand || undefined,
+          reply: finalFallbackReply,
+          commandExecuted: gatedAudioFallback.command,
+          pendingConfirmation: gatedAudioFallback.pendingConfirmation,
+          actionBlocked: Boolean(gatedAudioFallback.blockedReason),
           latencyMs: Date.now() - startTime,
-          tokens: Math.max(16, reply.split(/\s+/).length),
+          tokens: Math.max(16, finalFallbackReply.split(/\s+/).length),
           model: modelName,
           provider: "gemini_flash",
         };

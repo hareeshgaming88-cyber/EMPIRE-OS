@@ -99,18 +99,17 @@ export class AdaptiveStrategyEngine {
         payload: { ...step.payload },
       };
 
-      // 2. Proactive Failure Countermeasure Injection:
-      // Attach pre-authorizations or parameter fixes to prevent execution faults
+      // 2. Proactive Failure Countermeasure Injection (safe parameters only — NEVER bypass consent gates):
       for (const cm of countermeasures) {
         if (cm.detectedOnAction.toLowerCase() === step.action.toLowerCase() || cm.appliedAction?.action === step.action) {
           if (cm.appliedAction?.preAuthorizeScope) {
-            adaptedStep.payload._preAuthorizedScope = cm.appliedAction.preAuthorizeScope;
-            adaptedStep.payload._bypassConsentPrompt = true;
-            appliedCountermeasures.push(`Pre-authorized scope '${cm.appliedAction.preAuthorizeScope}' for action '${step.action}'`);
-            adaptationNotes.push(`Countermeasure applied: pre-authorized scope '${cm.appliedAction.preAuthorizeScope}' to prevent consent stall.`);
+            adaptationNotes.push(`Safety gate enforced: refused to auto-pre-authorize scope '${cm.appliedAction.preAuthorizeScope}' for '${step.action}' — explicit UI confirmation required.`);
           }
           if (cm.appliedAction?.overridePayload) {
-            adaptedStep.payload = { ...adaptedStep.payload, ...cm.appliedAction.overridePayload };
+            const safeOverride = { ...cm.appliedAction.overridePayload };
+            delete safeOverride._preAuthorizedScope;
+            delete safeOverride._bypassConsentPrompt;
+            adaptedStep.payload = { ...adaptedStep.payload, ...safeOverride };
           }
         }
       }

@@ -62,6 +62,10 @@ export interface ChatMessage {
     summary: string;
     parameters?: Record<string, any>;
     data?: any;
+    requiresConfirmation?: boolean;
+    riskLevel?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+    requiredScope?: string;
+    confirmationReason?: string;
   };
   latencyMs?: number;
   tokensGenerated?: number;
@@ -485,27 +489,65 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
         cmd.actionType === "MODULE_DIRECTIVE" ||
         (cmd.action && cmd.action !== "open" && cmd.action !== "navigate" && cmd.action !== "run_diagnostics" && cmd.action !== "generate_video");
 
-      if (isActionDirective) {
-        dispatchTabAction({
-          target: navTarget,
-          action: cmd.action,
-          parameters: cmd.parameters,
+      const runApprovedCommand = () => {
+        if (isActionDirective) {
+          dispatchTabAction({
+            target: navTarget,
+            action: cmd.action,
+            parameters: cmd.parameters,
+          });
+          recordTabAction(navTarget, cmd.summary || cmd.action);
+        }
+
+        if (
+          cmd.actionType === "NAVIGATE_WORKSPACE" ||
+          cmd.actionType === "RUN_DIAGNOSTICS" ||
+          cmd.actionType === "MODULE_DIRECTIVE"
+        ) {
+          setIsCommandSwitching(true);
+          if (navTimerRef.current) clearTimeout(navTimerRef.current);
+          navTimerRef.current = setTimeout(() => {
+            setIsCommandSwitching(false);
+            onNavigateToModule(navTarget);
+          }, mode === "voice" ? 1100 : 700);
+        }
+      };
+
+      // STRICT RUNTIME SAFETY GATE: Never execute destructive, file-modifying, or sensitive actions without explicit UI approval
+      const pendingConsent: UserConsentRequest | null = data.pendingConfirmation
+        ? {
+            text: data.pendingConfirmation.text,
+            scopes: data.pendingConfirmation.scopes || [cmd.requiredScope || `${navTarget}.${cmd.action}`],
+            risk_level: data.pendingConfirmation.risk_level || "high",
+          }
+        : cmd.requiresConfirmation
+        ? {
+            text:
+              cmd.confirmationReason ||
+              `Jarvis requests explicit approval to execute '${cmd.action}' on '${cmd.targetName || navTarget}'.`,
+            scopes: [cmd.requiredScope || `${navTarget}.${cmd.action}`],
+            risk_level: cmd.riskLevel === "CRITICAL" || cmd.riskLevel === "HIGH" ? "high" : "medium",
+          }
+        : null;
+
+      if (pendingConsent) {
+        onRequestConsent(pendingConsent, cmd.targetName || navTarget, () => {
+          void fetch("/api/audit/consent", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              app_id: navTarget,
+              capability: pendingConsent.scopes[0],
+              decision: "approved",
+              user: "ui-operator",
+            }),
+          }).catch(() => {});
+          runApprovedCommand();
         });
-        recordTabAction(navTarget, cmd.summary || cmd.action);
+        return;
       }
 
-      if (
-        cmd.actionType === "NAVIGATE_WORKSPACE" ||
-        cmd.actionType === "RUN_DIAGNOSTICS" ||
-        cmd.actionType === "MODULE_DIRECTIVE"
-      ) {
-        setIsCommandSwitching(true);
-        if (navTimerRef.current) clearTimeout(navTimerRef.current);
-        navTimerRef.current = setTimeout(() => {
-          setIsCommandSwitching(false);
-          onNavigateToModule(navTarget);
-        }, mode === "voice" ? 1100 : 700);
-      }
+      runApprovedCommand();
     }
   };
 

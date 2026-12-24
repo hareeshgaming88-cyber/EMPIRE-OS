@@ -1,4 +1,5 @@
 // File: server/jarvis/ollama_router.ts
+import { JARVIS_SAFETY_POLICY_PROMPT } from "../../core/security/action_gate";
 
 export interface OllamaModelInfo {
   name: string;
@@ -113,7 +114,7 @@ export class OllamaRouter {
           body: JSON.stringify({
             model,
             prompt: req.prompt,
-            system: req.systemPrompt || "You are JARVIS, the central operating intelligence of Empire OS.",
+            system: req.systemPrompt || `You are JARVIS, the central operating intelligence of Empire OS.\n${JARVIS_SAFETY_POLICY_PROMPT}`,
             stream: false,
             options: {
               temperature: req.temperature ?? 0.3,

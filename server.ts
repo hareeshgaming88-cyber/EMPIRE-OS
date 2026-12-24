@@ -12,6 +12,7 @@ import { claudeFableAdapter } from "./engine/claude_fable_adapter";
 import { quantixBrain } from "./core/quantix_brain";
 import { dualEngineDispatcher } from "./core/dual_engine_dispatcher";
 import { empireKernel } from "./core/empire_kernel";
+import { actionGate, JARVIS_SAFETY_POLICY_PROMPT } from "./core/security/action_gate";
 import { qicInteractionLayer } from "./core/qic";
 import { toolRegistry } from "./core/tools";
 import { aiProviderManager } from "./core/ai_provider_manager";
@@ -127,7 +128,7 @@ export async function askEmpireAI(userPrompt: string, chatHistory: any[] = []): 
   }
 
   const repoStatus = repoIntelligenceService.getStatusSummary();
-  const systemInstruction = `You are the Empire OS Master Brain, a world-class Senior Software Engineer and Cyberpunk AI. Repository mounted at ${repoStatus.projectRoot} (package.json=${repoStatus.packageJsonDetected}, ${repoStatus.servicesCount} services, ${repoStatus.modulesCount} modules, ${repoStatus.totalFiles} files).`;
+  const systemInstruction = `You are the Empire OS Master Brain, a world-class Senior Software Engineer and Cyberpunk AI. Repository mounted at ${repoStatus.projectRoot} (package.json=${repoStatus.packageJsonDetected}, ${repoStatus.servicesCount} services, ${repoStatus.modulesCount} modules, ${repoStatus.totalFiles} files).\n\n${JARVIS_SAFETY_POLICY_PROMPT}`;
 
   // Built-in free-tier Gemini Flash only (no GROQ_API_KEY / OPENAI_API_KEY required)
   const ai = getGeminiClient();
@@ -280,14 +281,34 @@ const defaultCapabilities = {
 };
 
 const securityPolicies = {
-  version: "1.0",
+  version: "2.0",
   blocked_capabilities: ["kernel.direct_access", "filesystem.root_delete", "firmware.override_raw"],
-  sensitive_capabilities: ["network.connect", "location.precise", "firewall.isolate", "countermeasures.deploy", "contact.read"],
-  auto_approve_low_risk: true,
+  sensitive_capabilities: [
+    "network.connect",
+    "location.precise",
+    "firewall.isolate",
+    "countermeasures.deploy",
+    "contact.read",
+    "file_system.write",
+    "file_system.delete",
+    "system.file_modify",
+    "tool.build_application.execute",
+    "tool.cyber_countermeasures.execute",
+    "tool.network_tunnel_manager.execute",
+    "security.kms_rotate",
+    "security.isolate_process",
+    "app.deploy_apk",
+  ],
+  auto_approve_low_risk: false,
+  require_ui_confirmation_for_destructive: true,
+  require_ui_confirmation_for_system_files: true,
+  require_ui_confirmation_for_sensitive_tools: true,
   audit_level: "high",
 };
 
-const MASTER_SYSTEM_PROMPT = `System: You are Empire OS Master Brain. Plan and orchestrate multi-step workflows across apps and UI. Always follow capability contracts, request user consent for sensitive actions, and prefer sandbox simulation before execution.
+const MASTER_SYSTEM_PROMPT = `System: You are Empire OS Master Brain. Plan and orchestrate multi-step workflows across apps and UI. Always follow capability contracts, request explicit user confirmation in the UI before any destructive action, system file modification, or sensitive tool invocation, and prefer sandbox simulation before execution.
+
+${JARVIS_SAFETY_POLICY_PROMPT}
 
 Input context snapshot, available capabilities, and recent events will be provided.
 
@@ -295,11 +316,12 @@ Goals:
 1. Classify intent and confidence (0.0 to 1.0).
 2. Produce a stepwise plan with estimated side-effects and required capabilities.
 3. For each step output: { "stepid": "step_N", "app_id": "com.empire.app", "action": "capability.name", "description": "...", "requiredcapabilities": ["..."], "sandboxcheck": { "safe": true, "notes": "..." }, "uiupdates": { "title": "...", "status": "...", "telemetry_override": {}, "alert": "optional" } }
-4. If any step requires sensitive capability (e.g. network.connect, location.precise, firewall.isolate, etc.), generate a "user_consent" object: { "text": "...", "scopes": ["..."], "risk_level": "low|medium|high" }. Otherwise set to null.
+4. If any step is destructive, modifies system files, or requires sensitive capability (e.g. network.connect, location.precise, firewall.isolate, file_system.write, file_system.delete, system.file_modify, kms_rotate, etc.), generate a "user_consent" object: { "text": "...", "scopes": ["..."], "risk_level": "low|medium|high" }. Otherwise set to null.
 5. Return a final execution plan and a concise human-readable summary.
 
 Safety rules:
 - Never call kernel APIs directly.
+- Never execute destructive actions, modify system files, or run sensitive tools without explicit user confirmation in the UI first.
 - If confidence < 0.6, propose clarification or human review.
 - Always output valid JSON matching the schema.
 
@@ -624,19 +646,28 @@ async function startServer() {
     });
   });
 
-  // API: Process Natural Language Command via Jarvis Core & Event Bus
+  // API: Process Natural Language Command via Jarvis Core & Event Bus (Action Gate enforced)
   app.post("/api/jarvis/command", async (req, res) => {
     try {
-      const { command, routing } = req.body;
+      const { command, routing, consent_token } = req.body;
       if (!command || typeof command !== "string") {
         res.status(400).json({ error: "command string is required" });
         return;
       }
-      const execution = await jarvisCore.processCommand(command, routing);
+      const execution = await jarvisCore.processCommand(command, routing, consent_token);
       res.json({ success: true, result: execution });
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Failed to process command" });
     }
+  });
+
+  // API: Active Kernel Action Gate Policy & Workflow Rules
+  app.get("/api/security/action-gate/policy", (_req, res) => {
+    res.json({
+      success: true,
+      policy: actionGate.getPolicy(),
+      securityPolicies,
+    });
   });
 
   // API: Direct Local AI (Ollama) Workload Routing

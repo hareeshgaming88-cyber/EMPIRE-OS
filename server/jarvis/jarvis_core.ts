@@ -2,6 +2,8 @@
 
 import { eventBusService, LogLevel } from "../event_bus_service";
 import { ollamaRouter, OllamaRouteResponse } from "./ollama_router";
+import { actionGate, JARVIS_SAFETY_POLICY_PROMPT } from "../../core/security/action_gate";
+import { kmsDefenseService } from "../../core/kms_defense_service";
 
 export interface ConnectedModule {
   id: string;
@@ -24,8 +26,15 @@ export interface JarvisCommandExecutionResult {
   executionId: string;
   timestamp: string;
   command: string;
+  status: "EXECUTED" | "CONFIRMATION_REQUIRED" | "BLOCKED";
   intent: JarvisCommandIntent;
   aiResponse: OllamaRouteResponse;
+  confirmationDetails?: {
+    requiredScope: string;
+    riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+    category: string;
+    warningMessage: string;
+  };
   eventBusAck: {
     eventId: string;
     success: boolean;
@@ -110,21 +119,113 @@ export class JarvisCore {
     return Array.from(this.registeredModules.values());
   }
 
-  public async processCommand(rawCommand: string, forcedRouting?: "OLLAMA_LOCAL" | "GEMINI_CLOUD" | "HYBRID"): Promise<JarvisCommandExecutionResult> {
+  public async processCommand(
+    rawCommand: string,
+    forcedRouting?: "OLLAMA_LOCAL" | "GEMINI_CLOUD" | "HYBRID",
+    consentToken?: string
+  ): Promise<JarvisCommandExecutionResult> {
     const startTime = Date.now();
     const executionId = `jarvis-exec-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
     // 1. Parse intent
     const intent = this.parseIntent(rawCommand, forcedRouting);
 
-    // 2. Route via Local AI (Ollama)
+    // 2. Kernel Action Gate check BEFORE any event dispatch or execution
+    const gate = actionGate.classifyUiCommand({
+      target: intent.targetModule,
+      action: intent.action,
+      parameters: intent.parameters,
+      rawText: rawCommand,
+    });
+
+    if (gate.status === "BLOCKED") {
+      kmsDefenseService.appendAuditEntry({
+        type: "violation",
+        source: "JARVIS_ACTION_GATE",
+        details: { executionId, rawCommand, intent, reason: gate.reason },
+      });
+      const blockedResult: JarvisCommandExecutionResult = {
+        executionId,
+        timestamp: new Date().toISOString(),
+        command: rawCommand,
+        status: "BLOCKED",
+        intent,
+        aiResponse: {
+          success: false,
+          model: "empire-action-gate-v2",
+          source: "LOCAL_FALLBACK_ENGINE",
+          output: `[KERNEL ACTION GATE // BLOCKED] ${gate.reason}`,
+          tokensGenerated: 0,
+          durationMs: Date.now() - startTime,
+          workload: { queueLength: 0, cpuLoadPercent: 0, memoryAllocatedMb: 0 },
+        },
+        eventBusAck: { eventId: "blocked", success: false, routedTo: [] },
+        durationMs: Date.now() - startTime,
+      };
+      this.executionHistory.unshift(blockedResult);
+      if (this.executionHistory.length > 50) this.executionHistory.pop();
+      return blockedResult;
+    }
+
+    if (gate.status === "CONFIRMATION_REQUIRED") {
+      const token = typeof consentToken === "string" ? consentToken.trim() : "";
+      const verified =
+        token &&
+        token !== "NONE" &&
+        kmsDefenseService.verifyCapabilityToken(token, gate.requiredScope).valid;
+
+      if (!verified) {
+        const warningMessage = gate.warningMessage || gate.reason;
+        kmsDefenseService.appendAuditEntry({
+          type: "violation",
+          source: "JARVIS_ACTION_GATE",
+          details: {
+            executionId,
+            rawCommand,
+            targetModule: intent.targetModule,
+            action: intent.action,
+            requiredScope: gate.requiredScope,
+            reason: "AWAITING_EXPLICIT_UI_CONFIRMATION",
+          },
+        });
+        const pendingResult: JarvisCommandExecutionResult = {
+          executionId,
+          timestamp: new Date().toISOString(),
+          command: rawCommand,
+          status: "CONFIRMATION_REQUIRED",
+          intent,
+          confirmationDetails: {
+            requiredScope: gate.requiredScope,
+            riskLevel: gate.riskLevel,
+            category: gate.category,
+            warningMessage,
+          },
+          aiResponse: {
+            success: false,
+            model: "empire-action-gate-v2",
+            source: "LOCAL_FALLBACK_ENGINE",
+            output: `[APPROVAL REQUIRED — ${gate.riskLevel}] ${warningMessage}\nScope: ${gate.requiredScope}\nNo action was executed. Confirm in the UI to proceed.`,
+            tokensGenerated: 0,
+            durationMs: Date.now() - startTime,
+            workload: { queueLength: 0, cpuLoadPercent: 0, memoryAllocatedMb: 0 },
+          },
+          eventBusAck: { eventId: "awaiting-ui-confirmation", success: false, routedTo: [] },
+          durationMs: Date.now() - startTime,
+        };
+        this.executionHistory.unshift(pendingResult);
+        if (this.executionHistory.length > 50) this.executionHistory.pop();
+        return pendingResult;
+      }
+    }
+
+    // 3. Route via Local AI (Ollama) with strict safety policy prompt
     const aiResponse = await ollamaRouter.routeWorkload({
       prompt: rawCommand,
-      systemPrompt: `You are JARVIS Core in Empire OS. Process this directive for the ${intent.targetModule} module: ${intent.action}. Return tactical instructions.`,
+      systemPrompt: `You are JARVIS Core in Empire OS.\n${JARVIS_SAFETY_POLICY_PROMPT}\n\nProcess this directive for the ${intent.targetModule} module: ${intent.action}. Return concise tactical instructions.`,
       temperature: 0.2,
     });
 
-    // 3. Dispatch to Inter-Module Event Bus
+    // 4. Dispatch to Inter-Module Event Bus
     const eventType = `${intent.targetModule}.${intent.action}`;
     const busAck = await eventBusService.publishEvent({
       id: `evt-jarvis-${Date.now()}`,
@@ -140,10 +241,11 @@ export class JarvisCore {
       metadata: {
         routed_by: "JARVIS_CORE",
         ai_engine: aiResponse.source,
+        action_gate_status: gate.status,
       },
     });
 
-    // 4. Update module statuses
+    // 5. Update module statuses
     const targetMod = Array.from(this.registeredModules.values()).find(m => m.category === intent.targetModule);
     const routedTo = targetMod ? [targetMod.name] : ["All Subsystems (Broadcast)"];
 
@@ -151,6 +253,7 @@ export class JarvisCore {
       executionId,
       timestamp: new Date().toISOString(),
       command: rawCommand,
+      status: "EXECUTED",
       intent,
       aiResponse,
       eventBusAck: {
@@ -173,6 +276,16 @@ export class JarvisCore {
     const lower = command.toLowerCase();
     const routing = forcedRouting || "OLLAMA_LOCAL";
 
+    if (lower.includes("security") || lower.includes("kms") || lower.includes("audit") || lower.includes("shield") || lower.includes("firewall") || lower.includes("isolate")) {
+      return {
+        rawCommand: command,
+        targetModule: "security",
+        action: lower.includes("isolate") ? "isolate_process" : "kms_rotate",
+        parameters: { ring: 0, zeroTrustToken: "VALID" },
+        aiRouting: routing,
+      };
+    }
+
     if (lower.includes("game") || lower.includes("laser") || lower.includes("score") || lower.includes("physics")) {
       return {
         rawCommand: command,
@@ -183,7 +296,7 @@ export class JarvisCore {
       };
     }
 
-    if (lower.includes("figma") || lower.includes("design") || lower.includes("token") || lower.includes("color") || lower.includes("palette")) {
+    if (lower.includes("figma") || lower.includes("design") || lower.includes("design token") || lower.includes("color") || lower.includes("palette")) {
       return {
         rawCommand: command,
         targetModule: "figma_bridge",
@@ -199,16 +312,6 @@ export class JarvisCore {
         targetModule: "app_builder",
         action: lower.includes("dart") ? "compile_dart" : "hot_reload",
         parameters: { targetBezel: "CyberPhone Pro", hotReloadLatencyMs: 24 },
-        aiRouting: routing,
-      };
-    }
-
-    if (lower.includes("security") || lower.includes("kms") || lower.includes("audit") || lower.includes("shield")) {
-      return {
-        rawCommand: command,
-        targetModule: "security",
-        action: "kms_rotate",
-        parameters: { ring: 0, zeroTrustToken: "VALID" },
         aiRouting: routing,
       };
     }

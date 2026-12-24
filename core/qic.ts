@@ -22,6 +22,7 @@ import { toolRegistry, ToolExecutionResult } from "./tools";
 import { eventBusService, LogLevel } from "../server/event_bus_service";
 import { kmsDefenseService } from "./kms_defense_service";
 import { repoIntelligenceService } from "./repo_intelligence/repo_intelligence_service";
+import { JARVIS_SAFETY_POLICY_PROMPT } from "./security/action_gate";
 
 export interface QICInteractionRequest {
   input: string;
@@ -347,7 +348,7 @@ export class QICInteractionLayer {
       try {
         const inferenceRes = await aiProviderManager.executeInference({
           prompt: input,
-          systemPrompt: `You are the Quantix Brain V3 AI Core for Empire OS, an advanced operating system. Repository status: ${repoStatus.mounted ? "MOUNTED" : "READY"} at ${repoStatus.projectRoot} (package.json=${repoStatus.packageJsonDetected}, ${repoStatus.servicesCount} services, ${repoStatus.modulesCount} modules, ${repoStatus.totalFiles} files). Provide helpful, conversational, and concise responses to the operator.`,
+          systemPrompt: `You are the Quantix Brain V3 AI Core for Empire OS, an advanced operating system. Repository status: ${repoStatus.mounted ? "MOUNTED" : "READY"} at ${repoStatus.projectRoot} (package.json=${repoStatus.packageJsonDetected}, ${repoStatus.servicesCount} services, ${repoStatus.modulesCount} modules, ${repoStatus.totalFiles} files). Provide helpful, conversational, and concise responses to the operator.\n\n${JARVIS_SAFETY_POLICY_PROMPT}`,
           preferredProvider: "gemini_flash",
         });
         reply = inferenceRes.text;

@@ -93,7 +93,13 @@ export class KMSDefenseService extends EventEmitter {
     "contact.read",
     "tool.cyber_countermeasures.execute",
     "tool.network_tunnel_manager.execute",
+    "tool.build_application.execute",
     "file_system.write",
+    "file_system.delete",
+    "system.file_modify",
+    "security.kms_rotate",
+    "security.isolate_process",
+    "app.deploy_apk",
   ]);
 
   // Tamper-Evident Merkle Hash Chain Ledger

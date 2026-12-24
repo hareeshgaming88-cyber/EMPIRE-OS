@@ -9,6 +9,7 @@ import { sandboxedFileRuntime } from "./filesystem/sandboxed_filesystem";
 import { taskScheduler } from "./scheduler/task_scheduler";
 import { repoIntelligenceService } from "./repo_intelligence/repo_intelligence_service";
 import { videoRenderingEngine } from "./vision/video_rendering_engine";
+import { actionGate } from "./security/action_gate";
 
 export interface ToolDefinition {
   name: string;
@@ -259,20 +260,32 @@ export class ToolRegistry {
         const op = params.operation || "list";
         const token = params.confirmationToken || context?.consentToken;
 
-        if ((op === "write" || op === "delete") && !token) {
-          return {
-            toolName: "file_manager",
-            status: "CONFIRMATION_REQUIRED",
-            output: { operation: op, path: params.path },
-            summary: `Operation '${op}' on sandboxed path '${params.path}' requires verified operator consent.`,
-            timestamp: new Date().toISOString(),
-            durationMs: Date.now() - startTime,
-            confirmationDetails: {
-              requiredScope: "file_system.write",
-              riskLevel: "HIGH",
-              warningMessage: `Modifying or deleting files in '${params.path}' alters sandbox filesystem integrity.`,
-            },
-          };
+        const isMutatingFileOp = op === "write" || op === "delete" || op === "rename" || op === "move" || op === "mkdir";
+        if (isMutatingFileOp) {
+          const requiredScope = op === "delete" ? "file_system.delete" : "file_system.write";
+          const verification = token && token !== "NONE"
+            ? (kmsDefenseService.verifyCapabilityToken(token, requiredScope).valid
+              ? kmsDefenseService.verifyCapabilityToken(token, requiredScope)
+              : kmsDefenseService.verifyCapabilityToken(token, "system.file_modify").valid
+                ? kmsDefenseService.verifyCapabilityToken(token, "system.file_modify")
+                : kmsDefenseService.verifyCapabilityToken(token, "tool.file_manager.execute"))
+            : { valid: false, reason: "MISSING_CONSENT_TOKEN" };
+
+          if (!verification.valid) {
+            return {
+              toolName: "file_manager",
+              status: "CONFIRMATION_REQUIRED",
+              output: { operation: op, path: params.path },
+              summary: `Operation '${op}' on path '${params.path}' requires explicit UI confirmation (${verification.reason}).`,
+              timestamp: new Date().toISOString(),
+              durationMs: Date.now() - startTime,
+              confirmationDetails: {
+                requiredScope,
+                riskLevel: op === "delete" ? "CRITICAL" : "HIGH",
+                warningMessage: `Modifying or deleting files in '${params.path}' alters filesystem integrity and requires explicit operator confirmation.`,
+              },
+            };
+          }
         }
 
         try {
@@ -537,9 +550,9 @@ export class ToolRegistry {
     // 8. build_application (Empire App Factory)
     this.registerTool({
       name: "build_application",
-      description: "Autonomously synthesizes, verifies, packages, and tests complete applications from a prompt.",
-      requiresConfirmation: false,
-      riskLevel: "MEDIUM",
+      description: "Autonomously synthesizes, verifies, packages, and tests complete applications from a prompt. Writes project files and requires explicit UI confirmation.",
+      requiresConfirmation: true,
+      riskLevel: "HIGH",
       parametersSchema: {
         prompt: { type: "string", required: true, description: "Specification or concept of the application to build" },
         platform: { type: "string", enum: ["flutter", "react", "express_backend"], default: "flutter" },
@@ -740,10 +753,39 @@ export class ToolRegistry {
       };
     }
 
-    // 2. Cryptographic Capability Token & Consent Verification
+    // 2. Centralized Kernel Action Gate (destructive actions, system file edits, sensitive tools)
+    const consentToken = context?.consentToken || params?.consentToken || params?.confirmationToken;
+    const gateDecision = actionGate.evaluateToolExecution(name, params, consentToken);
+    if (gateDecision.status === "BLOCKED") {
+      return {
+        toolName: name,
+        status: "BLOCKED",
+        output: null,
+        summary: gateDecision.reason,
+        timestamp: new Date().toISOString(),
+        durationMs: 0,
+      };
+    }
+
+    if (gateDecision.status === "CONFIRMATION_REQUIRED") {
+      return {
+        toolName: name,
+        status: "CONFIRMATION_REQUIRED",
+        output: null,
+        summary: gateDecision.reason,
+        timestamp: new Date().toISOString(),
+        durationMs: 0,
+        confirmationDetails: {
+          requiredScope: gateDecision.requiredScope,
+          riskLevel: gateDecision.riskLevel,
+          warningMessage: gateDecision.warningMessage || gateDecision.reason,
+        },
+      };
+    }
+
+    // 3. Tool-level Cryptographic Capability Token & Consent Verification
     const isSensitiveAction = tool.requiresConfirmation && (name !== "network_tunnel_manager" || (params?.action && params.action !== "status"));
     if (isSensitiveAction) {
-      const consentToken = context?.consentToken || params?.consentToken || params?.confirmationToken;
       const verification = consentToken && consentToken !== "NONE"
         ? kmsDefenseService.verifyCapabilityToken(consentToken, requiredScope)
         : { valid: false, reason: "MISSING_CONSENT_TOKEN" };
@@ -759,7 +801,7 @@ export class ToolRegistry {
           confirmationDetails: {
             requiredScope,
             riskLevel: tool.riskLevel,
-            warningMessage: `Execution of ${name} alters system state. Requires operator cryptographic clearance.`,
+            warningMessage: `Execution of ${name} alters system state. Requires explicit UI confirmation.`,
           },
         };
       }

@@ -376,9 +376,8 @@ export class PlanExecutionSupervisor {
 
       while (attempts <= maxRetries) {
         try {
-          const activeConsentToken = step.payload?._preAuthorizedScope
-            ? kmsDefenseService.issueCapabilityToken({ subject: "autonomous_agent", scopes: [step.payload._preAuthorizedScope, "*"] }).tokenString
-            : context?.consentToken;
+          // STRICT SAFETY RULE: Autonomous steps may NEVER self-mint consent tokens or bypass UI approval.
+          const activeConsentToken = context?.consentToken;
 
           finalResult = await toolRegistry.executeTool(toolName, currentParams, {
             consentToken: activeConsentToken,

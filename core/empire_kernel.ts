@@ -35,6 +35,7 @@ import { projectTracker } from "./autonomy/project_tracker";
 import { weeklyAssessmentEngine } from "./autonomy/weekly_assessment_engine";
 import { repoIntelligenceService, RepoRuntimeStatusSummary } from "./repo_intelligence/repo_intelligence_service";
 import { videoRenderingEngine } from "./vision/video_rendering_engine";
+import { actionGate } from "./security/action_gate";
 
 export enum KernelLifecycleState {
   BOOTING = "BOOTING",
@@ -453,17 +454,70 @@ export class EmpireKernel extends EventEmitter {
   }
 
   /**
-   * Executes an approved tool within the Kernel security boundary
+   * Executes an approved tool within the Kernel security boundary & Action Gate
    */
   public async executeTool(toolName: string, params: any, context?: any): Promise<ToolExecutionResult> {
-    const startTime = Date.now();
-
     eventBusService.emitLog({
       level: LogLevel.INFO,
-      message: `[EmpireKernel // TOOL] Invoking tool '${toolName}' with boundary verification`,
+      message: `[EmpireKernel // TOOL] Invoking tool '${toolName}' with Action Gate verification`,
       tokens: 8,
       source_agent: "KERNEL",
     });
+
+    // Fail-closed Kernel Action Gate: block destructive ops, system file edits, and sensitive tools without verified UI consent
+    const consentToken = context?.consentToken || params?.consentToken || params?.confirmationToken;
+    const gateDecision = actionGate.evaluateToolExecution(toolName, params, consentToken);
+    if (gateDecision.status === "BLOCKED") {
+      await this.publishSanitizedEvent({
+        id: `evt-gate-blocked-${Date.now()}`,
+        type: "kernel.action_gate_blocked",
+        source_agent: "KERNEL",
+        payload: JSON.stringify({
+          tool: toolName,
+          category: gateDecision.category,
+          riskLevel: gateDecision.riskLevel,
+          reason: gateDecision.reason,
+        }),
+        timestamp: Date.now(),
+      });
+      return {
+        toolName,
+        status: "BLOCKED",
+        output: null,
+        summary: gateDecision.reason,
+        timestamp: new Date().toISOString(),
+        durationMs: 0,
+      };
+    }
+
+    if (gateDecision.status === "CONFIRMATION_REQUIRED") {
+      await this.publishSanitizedEvent({
+        id: `evt-gate-confirm-${Date.now()}`,
+        type: "kernel.action_gate_confirmation_required",
+        source_agent: "KERNEL",
+        payload: JSON.stringify({
+          tool: toolName,
+          category: gateDecision.category,
+          riskLevel: gateDecision.riskLevel,
+          requiredScope: gateDecision.requiredScope,
+          reason: gateDecision.reason,
+        }),
+        timestamp: Date.now(),
+      });
+      return {
+        toolName,
+        status: "CONFIRMATION_REQUIRED",
+        output: null,
+        summary: gateDecision.reason,
+        timestamp: new Date().toISOString(),
+        durationMs: 0,
+        confirmationDetails: {
+          requiredScope: gateDecision.requiredScope,
+          riskLevel: gateDecision.riskLevel,
+          warningMessage: gateDecision.warningMessage || gateDecision.reason,
+        },
+      };
+    }
 
     const result = await toolRegistry.executeTool(toolName, params, context);
 

@@ -19,7 +19,9 @@ import {
   ArrowRight,
   Database,
   Sliders,
-  Play
+  Play,
+  ShieldAlert,
+  XCircle
 } from "lucide-react";
 
 interface ConnectedModule {
@@ -35,6 +37,13 @@ interface JarvisCommandExecutionResult {
   executionId: string;
   timestamp: string;
   command: string;
+  status?: "EXECUTED" | "CONFIRMATION_REQUIRED" | "BLOCKED";
+  confirmationDetails?: {
+    requiredScope: string;
+    riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+    category: string;
+    warningMessage: string;
+  };
   intent: {
     rawCommand: string;
     targetModule: string;
@@ -77,6 +86,7 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
   const [ollamaStatus, setOllamaStatus] = useState<{ reachable: boolean; endpoint: string; defaultModel: string } | null>(null);
   const [availableModels, setAvailableModels] = useState<string[]>(["llama3:8b", "mistral:7b", "phi3:mini"]);
   const [lastExecuted, setLastExecuted] = useState<JarvisCommandExecutionResult | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<JarvisCommandExecutionResult | null>(null);
 
   const quickDirectives = [
     {
@@ -133,7 +143,7 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
     return () => clearInterval(interval);
   }, []);
 
-  const handleSendCommand = async (textToUse?: string) => {
+  const handleSendCommand = async (textToUse?: string, consentToken?: string) => {
     const text = textToUse || commandInput;
     if (!text.trim()) return;
 
@@ -145,6 +155,7 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
         body: JSON.stringify({
           command: text,
           routing: routingMode,
+          ...(consentToken ? { consent_token: consentToken } : {}),
         }),
       });
 
@@ -153,7 +164,12 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
         if (data.result) {
           setLastExecuted(data.result);
           setHistory((prev) => [data.result, ...prev.slice(0, 19)]);
-          if (!textToUse) setCommandInput("");
+          if (data.result.status === "CONFIRMATION_REQUIRED") {
+            setPendingApproval(data.result);
+          } else {
+            setPendingApproval(null);
+            if (!textToUse) setCommandInput("");
+          }
         }
       }
     } catch (err) {
@@ -161,6 +177,59 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const handleApprovePending = async () => {
+    if (!pendingApproval?.confirmationDetails) return;
+    const scope = pendingApproval.confirmationDetails.requiredScope;
+    const cmd = pendingApproval.command;
+    setIsProcessing(true);
+    try {
+      const consentRes = await fetch("/api/audit/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app_id: pendingApproval.intent.targetModule,
+          capability: scope,
+          decision: "approved",
+          user: "jarvis-ui-operator",
+        }),
+      });
+      if (consentRes.ok) {
+        const consentData = await consentRes.json();
+        if (consentData.capabilityToken) {
+          setPendingApproval(null);
+          await handleSendCommand(cmd, consentData.capabilityToken);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error("Failed to approve action:", err);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleDenyPending = async () => {
+    if (!pendingApproval?.confirmationDetails) {
+      setPendingApproval(null);
+      return;
+    }
+    try {
+      await fetch("/api/audit/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app_id: pendingApproval.intent.targetModule,
+          capability: pendingApproval.confirmationDetails.requiredScope,
+          decision: "denied",
+          user: "jarvis-ui-operator",
+        }),
+      });
+    } catch {
+      // ignore audit error on client deny
+    }
+    setPendingApproval(null);
   };
 
   return (
@@ -365,6 +434,44 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
                   <span className="font-bold text-amber-300">{lastExecuted.aiResponse.workload.cpuLoadPercent}%</span>
                 </div>
               </div>
+
+              {/* Kernel Action Gate Explicit Approval Card */}
+              {pendingApproval && pendingApproval.confirmationDetails && (
+                <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-500/50 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-hud font-bold text-amber-300 tracking-wide">
+                        ACTION GATE APPROVAL REQUIRED ({pendingApproval.confirmationDetails.riskLevel})
+                      </div>
+                      <p className="text-xs text-slate-200 leading-relaxed">
+                        {pendingApproval.confirmationDetails.warningMessage}
+                      </p>
+                      <div className="text-[10px] font-mono text-amber-200/80">
+                        Scope: {pendingApproval.confirmationDetails.requiredScope} • Category: {pendingApproval.confirmationDetails.category}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      onClick={handleDenyPending}
+                      disabled={isProcessing}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-mono flex items-center gap-1.5 transition-all"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Deny
+                    </button>
+                    <button
+                      onClick={handleApprovePending}
+                      disabled={isProcessing}
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-hud font-bold flex items-center gap-1.5 transition-all"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Approve &amp; Execute
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Output terminal */}
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-cyan-300 whitespace-pre-wrap leading-relaxed">

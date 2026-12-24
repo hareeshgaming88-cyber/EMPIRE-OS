@@ -424,7 +424,7 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
         const data = await response.json();
 
         let dispatched: ChatMessage["dispatchedTo"] = undefined;
-        if (data.commandExecuted) {
+        if (data.commandExecuted && !data.pendingConfirmation && !data.commandExecuted.requiresConfirmation) {
           dispatched = {
             module: data.commandExecuted.target || "system",
             moduleName: data.commandExecuted.targetName || "System Subsystem",
@@ -435,13 +435,17 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
           };
         }
 
+        const replyText = data.pendingConfirmation
+          ? `${data.reply || "Action paused pending explicit confirmation."}\n\n_Scope: \`${data.pendingConfirmation.scopes?.join(", ") || "restricted"}\` — open Jarvis Chat or Command Center to approve._`
+          : data.reply || "Directive synthesized and operational.";
+
         const aiMsg: ChatMessage = {
           id: `ai-${Date.now()}`,
           sender: "ai",
-          text: data.reply || "Directive synthesized and operational.",
+          text: replyText,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           dispatchedTo: dispatched,
-          commandExecuted: data.commandExecuted,
+          commandExecuted: data.pendingConfirmation ? undefined : data.commandExecuted,
           latencyMs: elapsed,
           tokensGenerated: data.tokens || 42,
           source: data.provider ? `AI_${data.provider.toUpperCase()}` : "EMPIRE_AI_CORE",
