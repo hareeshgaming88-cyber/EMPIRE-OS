@@ -1514,50 +1514,103 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     }
 
     if (ai) {
-      const streamModel = "gemini-helium";
+      const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium"] as const;
+      const systemInstruction = `You are Quantix Brain / Empire OS Lead AI Sentinel (context: ${context}). Provide tactical, cybersecurity, and systems engineering guidance. Keep responses concise, high-tech, and directly actionable.\n\n${JARVIS_SAFETY_POLICY_PROMPT}`;
+
+      let clientClosed = false;
+      const onClientClose = () => {
+        clientClosed = true;
+      };
+      req.on("close", onClientClose);
+
+      let lastError: any = null;
+
       try {
-        const streamPromise = ai.models.generateContentStream({
-          model: streamModel,
-          contents: `You are Quantix Brain / Empire OS Lead AI Sentinel. Provide tactical, cybersecurity, and systems engineering guidance. Keep responses concise, high-tech, and directly actionable. Prompt: ${prompt}`,
-          config: {
-            maxOutputTokens: 4096,
-          },
-        });
+        for (const streamModel of candidateModels) {
+          if (clientClosed) break;
 
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Stream initialization timed out after 10s")), 10000)
-        );
+          let timeoutId: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const streamPromise = ai.interactions.create({
+              model: streamModel,
+              input: String(prompt),
+              system_instruction: systemInstruction,
+              generation_config: {
+                thinking_level: "minimal",
+              },
+              stream: true,
+              store: false,
+            });
 
-        const streamResult = await Promise.race([streamPromise, timeoutPromise]);
+            const timeoutPromise = new Promise<never>((_, reject) => {
+              timeoutId = setTimeout(
+                () => reject(new Error(`Stream initialization timed out after 25s`)),
+                25000
+              );
+            });
 
-        let totalTokens = 0;
-        for await (const chunk of streamResult) {
-          const text = chunk.text;
-          if (text) {
-            totalTokens += text.split(/\s+/).length;
-            res.write(`data: ${JSON.stringify({ token: text, model: streamModel })}\n\n`);
+            const streamResult = await Promise.race([streamPromise, timeoutPromise]);
+            if (timeoutId) {
+              clearTimeout(timeoutId);
+              timeoutId = undefined;
+            }
+
+            let totalTokens = 0;
+            let emittedAny = false;
+            for await (const event of streamResult) {
+              if (clientClosed || res.writableEnded) break;
+              if (event.event_type === "step.delta" && event.delta.type === "text" && event.delta.text) {
+                const text = event.delta.text;
+                emittedAny = true;
+                totalTokens += text.split(/\s+/).length;
+                res.write(`data: ${JSON.stringify({ token: text, model: streamModel })}\n\n`);
+              }
+            }
+
+            if (clientClosed || res.writableEnded) {
+              return;
+            }
+
+            if (emittedAny) {
+              // Emit log entry to gRPC event bus
+              eventBusService.publishEvent({
+                id: `evt-ai-stream-${Date.now()}`,
+                type: "ai.streaming_complete",
+                source_agent: streamModel.toUpperCase().replace(/[^A-Z0-9]+/g, "_"),
+                payload: JSON.stringify({ prompt, tokens: totalTokens, tool: toolTriggered, model: streamModel }),
+                timestamp: Date.now(),
+              }).catch(console.error);
+
+              res.write("data: [DONE]\n\n");
+              res.end();
+              return;
+            }
+
+            lastError = new Error(`${streamModel} returned an empty stream`);
+          } catch (err: any) {
+            lastError = err;
+            console.warn(`[Brain Stream] ${streamModel} stream error:`, err?.message || err);
+          } finally {
+            if (timeoutId) {
+              clearTimeout(timeoutId);
+            }
           }
         }
 
-        // Emit log entry to gRPC event bus
-        eventBusService.publishEvent({
-          id: `evt-ai-stream-${Date.now()}`,
-          type: "ai.streaming_complete",
-          source_agent: "GEMINI_HELIUM",
-          payload: JSON.stringify({ prompt, tokens: totalTokens, tool: toolTriggered, model: streamModel }),
-          timestamp: Date.now(),
-        }).catch(console.error);
-
-        res.write("data: [DONE]\n\n");
-        res.end();
-        return;
-      } catch (err: any) {
-        console.warn(`[Brain Stream] ${streamModel} stream error:`, err?.message || err);
-        res.write(`data: ${JSON.stringify({ token: `\n[Stream Error: ${err?.message || "Inference failed"}]`, model: streamModel })}\n\n`);
-        res.write("data: [DONE]\n\n");
-        res.end();
-        return;
+        if (!res.writableEnded) {
+          res.write(
+            `data: ${JSON.stringify({
+              token: `\n[Stream Error: ${lastError?.message || "Inference failed"}]`,
+              model: candidateModels[candidateModels.length - 1],
+            })}\n\n`
+          );
+          res.write("data: [DONE]\n\n");
+          res.end();
+        }
+      } finally {
+        req.off("close", onClientClose);
       }
+      return;
     } else {
       res.write(`data: ${JSON.stringify({ token: "\n[Error: GEMINI_API_KEY is not configured]", model: "system" })}\n\n`);
       res.write("data: [DONE]\n\n");
