@@ -51,17 +51,31 @@ export function subscribeTabActions(
   };
 }
 
+export function clearPendingActions(targetKey: string): void {
+  const key = targetKey.toLowerCase().trim();
+  pendingQueue.delete(key);
+}
+
 /**
  * Dispatch a typed action to a target tab.
  * If the target tab is not mounted yet, queues the action briefly so it runs right after navigation mounts it.
+ * For `video_studio` new-story/clear directives, replaces stale queued actions so old videos never mix with new ones.
  */
 export function dispatchTabAction(payload: AppTabActionPayload): boolean {
   const key = payload.target.toLowerCase().trim();
+  const act = (payload.action || "").toLowerCase().trim();
   const normalized: AppTabActionPayload = {
     ...payload,
     target: key,
     requestId: payload.requestId || `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   };
+
+  if (
+    key === "video_studio" &&
+    (act === "clear_project" || act === "plan_story" || act === "generate_story" || act === "generate_video")
+  ) {
+    pendingQueue.delete(key);
+  }
 
   const subs = listeners.get(key);
   if (subs && subs.size > 0) {
@@ -75,9 +89,38 @@ export function dispatchTabAction(payload: AppTabActionPayload): boolean {
     return true;
   }
 
+  // Replace stale queued video_studio requests instead of chaining old videos
+  if (
+    key === "video_studio" &&
+    (act === "clear_project" || act === "plan_story" || act === "generate_story" || act === "generate_video")
+  ) {
+    pendingQueue.set(key, [normalized]);
+    return false;
+  }
+
   // Queue for up to 5 items so "open game engine and spawn enemy wave" runs smoothly after mount
   const existing = pendingQueue.get(key) || [];
   existing.push(normalized);
   pendingQueue.set(key, existing.slice(-5));
   return false;
+}
+
+export type VideoStudioActionName =
+  | "open"
+  | "clear_project"
+  | "set_prompt"
+  | "plan_story"
+  | "generate_story"
+  | "generate_video"
+  | "export_project";
+
+export function dispatchVideoStudioAction(
+  action: VideoStudioActionName,
+  parameters?: Record<string, any>
+): boolean {
+  return dispatchTabAction({
+    target: "video_studio",
+    action,
+    parameters,
+  });
 }

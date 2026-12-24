@@ -173,29 +173,32 @@ export class ProviderRouter {
   private async callGemini(request: CompletionRequest, modelName: string, startTime: number): Promise<CompletionResponse> {
     if (!this.geminiClient) throw new Error("Gemini client not initialized");
 
-    const config: any = {
-      maxOutputTokens: request.maxTokens ?? 2048,
+    const generationConfig: Record<string, any> = {
+      thinking_level: modelName === "gemini-4-hydrogen" ? "low" : "minimal",
+      max_output_tokens: request.maxTokens ?? 2048,
     };
 
-    if (modelName === "gemini-3.5-flash-lite") {
-      config.temperature = request.temperature ?? 0.3;
+    if (modelName === "gemini-3.5-flash-lite" && request.temperature !== undefined) {
+      generationConfig.temperature = request.temperature;
     }
 
+    const reqBody: Record<string, any> = {
+      model: modelName,
+      input: request.prompt,
+      generation_config: generationConfig,
+      store: false,
+    };
+
     if (request.systemPrompt) {
-      config.systemInstruction = request.systemPrompt;
+      reqBody.system_instruction = request.systemPrompt;
     }
 
     if (request.responseFormat === "json") {
-      config.responseMimeType = "application/json";
+      reqBody.response_format = { type: "text", mime_type: "application/json" };
     }
 
-    const response = await this.geminiClient.models.generateContent({
-      model: modelName,
-      contents: request.prompt,
-      config,
-    });
-
-    const reply = response.text || "";
+    const interaction = await this.geminiClient.interactions.create(reqBody as any);
+    const reply = interaction?.output_text || "";
     if (!reply.trim()) throw new Error(`Empty response from model ${modelName}`);
 
     let parsedJson: any = undefined;

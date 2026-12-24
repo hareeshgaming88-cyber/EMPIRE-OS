@@ -37,6 +37,7 @@ import { EmpireDynamicStateOverlay } from "./EmpireDynamicStateOverlay";
 import { PowerState } from "../power/system_power_monitor";
 import { EmpireTabKey } from "../App";
 import { ChatMessage } from "./NormalAppChat";
+import { jarvisNeuralVoice } from "../services/jarvisNeuralVoice";
 
 interface EmpireOsMainUIProps {
   onNavigateToModule?: (tab: EmpireTabKey) => void;
@@ -235,6 +236,13 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
     };
   }, [visualState]);
 
+  // Subscribe to Gemini Neural Voice playback status
+  useEffect(() => {
+    return jarvisNeuralVoice.subscribe((snap) => {
+      setSpeakingMessageId(snap.phase !== "idle" ? snap.activeMessageId : null);
+    });
+  }, []);
+
   // Cleanup audio & speech on unmount
   useEffect(() => {
     return () => {
@@ -244,9 +252,7 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
       if (audioContextRef.current && audioContextRef.current.state !== "closed") {
         audioContextRef.current.close().catch(() => {});
       }
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      jarvisNeuralVoice.stop();
       if (recognitionRef.current) {
         try { recognitionRef.current.stop(); } catch {}
       }
@@ -560,28 +566,18 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
     }
   };
 
-  // Text-to-speech
+  // Neural text-to-speech via Gemini native audio
   const handleSpeakText = (messageId: string, text: string) => {
-    if (!("speechSynthesis" in window)) return;
-    if (speakingMessageId === messageId) {
-      window.speechSynthesis.cancel();
-      setSpeakingMessageId(null);
-      return;
-    }
-
-    window.speechSynthesis.cancel();
     const cleanSpeech = text
       .replace(/(\*\*|\*|#|`|_|\[.*?\]\(.*?\))/g, "")
-      .replace(/[\n\r]+/g, ". ");
-
-    const utterance = new SpeechSynthesisUtterance(cleanSpeech);
-    utterance.rate = 1.05;
-    utterance.pitch = 1.0;
-    utterance.onend = () => setSpeakingMessageId(null);
-    utterance.onerror = () => setSpeakingMessageId(null);
-
-    setSpeakingMessageId(messageId);
-    window.speechSynthesis.speak(utterance);
+      .replace(/[\n\r]+/g, ". ")
+      .trim();
+    if (!cleanSpeech) return;
+    void jarvisNeuralVoice.speak({
+      messageId,
+      text: cleanSpeech,
+      language: "auto",
+    });
   };
 
   const handleCopyText = (messageId: string, text: string) => {
@@ -592,8 +588,7 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
   };
 
   const clearChat = () => {
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    setSpeakingMessageId(null);
+    jarvisNeuralVoice.stop();
     setMessages([
       {
         id: `init-${Date.now()}`,

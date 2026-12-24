@@ -56,6 +56,24 @@ import { runRepoIntelligenceTestSuite } from "./tests/repo_intelligence_suite";
 import { autonomousMaintenanceEngine } from "./core/maintenance/maintenance_engine";
 import { runMaintenanceEngineTestSuite } from "./tests/maintenance_engine_suite";
 import { videoRenderingEngine } from "./core/vision/video_rendering_engine";
+import { videoStudioStore } from "./core/vision/video_studio_store";
+import { malayalamStoryPlanner } from "./core/vision/malayalam_story_planner";
+import {
+  clearPollinationsImageCache,
+  fetchPollinationsImageBuffer,
+  generateMalayalamTts,
+  generateJarvisNeuralTts,
+  generatePhotorealisticSceneAsset,
+  generateSceneIllustrationSvg,
+  isValidPollinationsUrl,
+} from "./core/vision/gemini_video_media";
+import {
+  buildExteriorElevationPrompt,
+  buildExteriorFallbackSvgDataUrl,
+  getPresetFloorPlan,
+  normalizeFloorPlanModel,
+  parseFloorPlanWithVision,
+} from "./core/vision/floorplan_spatial_parser";
 
 dotenv.config();
 
@@ -71,7 +89,42 @@ process.on("uncaughtException", (err: any) => {
   }
 });
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveServerBind(): { port: number; host: string } {
+  const args = process.argv.slice(2);
+  let cliPort: number | null = null;
+  let cliHost: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if ((arg === "--port" || arg === "-p") && args[i + 1]) {
+      const parsed = Number(args[i + 1]);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 65536) cliPort = parsed;
+      i++;
+    } else if (arg.startsWith("--port=")) {
+      const parsed = Number(arg.slice("--port=".length));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed < 65536) cliPort = parsed;
+    } else if ((arg === "--host" || arg === "-H") && args[i + 1]) {
+      cliHost = args[i + 1];
+      i++;
+    } else if (arg.startsWith("--host=")) {
+      cliHost = arg.slice("--host=".length);
+    }
+  }
+
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+  const isDev = process.env.NODE_ENV !== "production";
+
+  let port = cliPort ?? (Number.isInteger(envPort) && envPort > 0 ? envPort : defaultAppPort);
+  // Avoid binding directly to the reverse-proxy port (nginx) in development
+  if (!cliPort && isDev && nginxPort > 0 && port === nginxPort) {
+    port = defaultAppPort;
+  }
+
+  return { port, host: cliHost || process.env.HOST || "0.0.0.0" };
+}
+
+const { port: PORT, host: HOST } = resolveServerBind();
 
 // Lazy initialization of Gemini client
 let aiClient: GoogleGenAI | null = null;
@@ -133,34 +186,58 @@ export async function askEmpireAI(userPrompt: string, chatHistory: any[] = []): 
   // Built-in free-tier Gemini Flash only (no GROQ_API_KEY / OPENAI_API_KEY required)
   const ai = getGeminiClient();
   if (ai) {
-    const formattedHistory = Array.isArray(chatHistory)
+    const stepHistory = Array.isArray(chatHistory)
       ? chatHistory.map((item) => {
-          if (item.role && item.parts) return item;
+          const text = item.content || item.text || (Array.isArray(item.parts) ? item.parts.map((p: any) => p.text || "").join("") : String(item));
+          const isModel = item.role === "assistant" || item.role === "model";
           return {
-            role: item.role === "assistant" || item.role === "model" ? "model" : "user",
-            parts: [{ text: item.content || item.text || String(item) }],
+            type: isModel ? ("model_output" as const) : ("user_input" as const),
+            content: [{ type: "text" as const, text }],
           };
         })
       : [];
 
-    const models = ["gemini-3.5-flash-lite", "gemini-helium"];
-    for (const model of models) {
-      try {
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout for model ${model}`)), 12000)
-        );
-        const generatePromise = ai.models.generateContent({
-          model,
-          contents: [...formattedHistory, { role: "user", parts: [{ text: userPrompt }] }],
-          config: {
-            systemInstruction,
-          },
-        });
-        const response = await Promise.race([generatePromise, timeoutPromise]);
-        if (response.text) return response.text;
-      } catch (err: any) {
-        const msg = err?.message || String(err);
-        console.warn(`[askEmpireAI] Model ${model} error:`, msg);
+    const interactionInput =
+      stepHistory.length > 0
+        ? [...stepHistory, { type: "user_input" as const, content: [{ type: "text" as const, text: userPrompt }] }]
+        : userPrompt;
+
+    const candidateSpecs: Array<{ model: string; thinkingLevel: "minimal" | "low"; timeoutMs: number }> = [
+      { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", timeoutMs: 20000 },
+      { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 25000 },
+      { model: "gemini-4-hydrogen", thinkingLevel: "low", timeoutMs: 30000 },
+    ];
+    for (const spec of candidateSpecs) {
+      const maxAttempts = spec.model === "gemini-3.5-flash-lite" ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Timeout for model ${spec.model}`)), spec.timeoutMs);
+          });
+          const interactionPromise = ai.interactions.create({
+            model: spec.model,
+            input: interactionInput as any,
+            system_instruction: systemInstruction,
+            generation_config: {
+              thinking_level: spec.thinkingLevel,
+            },
+            store: false,
+          });
+          const interaction = await Promise.race([interactionPromise, timeoutPromise]);
+          if (interaction?.output_text) return interaction.output_text;
+          break;
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          const isTransient = msg.includes("503") || msg.includes("high demand") || msg.includes("UNAVAILABLE") || msg.includes("429");
+          if (isTransient && attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 450));
+            continue;
+          }
+          break;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
       }
     }
   }
@@ -1396,30 +1473,30 @@ SECURITY POLICIES: ${JSON.stringify(securityPolicies)}
 
 Plan the orchestration following Master Brain guidelines. Output valid JSON only.`;
 
-    // Attempt Gemini with verified free-tier models and timeout protection
-    const candidateModels = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+    // Attempt Gemini with verified free-tier models, minimal thinking, and timeout protection
+    const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"];
     let lastError: any = null;
 
     for (const modelName of candidateModels) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Timeout after 6s for model ${modelName}`)), 6000)
-        );
-        const config: Record<string, any> = {
-          systemInstruction: MASTER_SYSTEM_PROMPT,
-          responseMimeType: "application/json",
-        };
-        if (modelName === "gemini-3.5-flash-lite") {
-          config.temperature = 0.2;
-        }
-        const generatePromise = ai.models.generateContent({
+        const timeoutMs = modelName === "gemini-4-hydrogen" ? 26000 : 18000;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Timeout after ${timeoutMs / 1000}s for model ${modelName}`)), timeoutMs);
+        });
+        const interactionPromise = ai.interactions.create({
           model: modelName,
-          contents: promptPayload,
-          config,
+          input: promptPayload,
+          system_instruction: MASTER_SYSTEM_PROMPT,
+          generation_config: {
+            thinking_level: modelName === "gemini-4-hydrogen" ? "low" : "minimal",
+          },
+          response_format: { type: "text", mime_type: "application/json" },
+          store: false,
         });
 
-        const response = await Promise.race([generatePromise, timeoutPromise]);
-        const text = response.text || "{}";
+        const interaction = await Promise.race([interactionPromise, timeoutPromise]);
+        const text = interaction?.output_text || "{}";
         const parsed = JSON.parse(text);
         parsed.engine_used = `cloud_copilot (${modelName})`;
 
@@ -1439,11 +1516,10 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
         const errMsg = err?.message || String(err);
         const isTransient = errMsg.includes("503") || errMsg.includes("high demand") || errMsg.includes("UNAVAILABLE") || errMsg.includes("429");
         if (isTransient) {
-          console.warn(`[Master Brain] Model ${modelName} transient issue (${errMsg.substring(0, 100)}). Trying fallback...`);
           continue;
-        } else {
-          console.warn(`[Master Brain] Error on ${modelName}:`, errMsg);
         }
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
 
@@ -1514,7 +1590,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     }
 
     if (ai) {
-      const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium"] as const;
+      const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"] as const;
       const systemInstruction = `You are Quantix Brain / Empire OS Lead AI Sentinel (context: ${context}). Provide tactical, cybersecurity, and systems engineering guidance. Keep responses concise, high-tech, and directly actionable.\n\n${JARVIS_SAFETY_POLICY_PROMPT}`;
 
       let clientClosed = false;
@@ -1536,7 +1612,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
               input: String(prompt),
               system_instruction: systemInstruction,
               generation_config: {
-                thinking_level: "minimal",
+                thinking_level: streamModel === "gemini-4-hydrogen" ? "low" : "minimal",
               },
               stream: true,
               store: false,
@@ -2966,7 +3042,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
       const safeAspect = aspectRatio === "9:16" || aspectRatio === "1:1" ? aspectRatio : "16:9";
       const safeDuration = Number.isFinite(Number(durationSeconds))
-        ? Math.min(12, Math.max(2, Number(durationSeconds)))
+        ? Math.min(30, Math.max(2, Number(durationSeconds)))
         : 4;
       const safeFps: 30 | 60 = Number(fps) === 60 ? 60 : 30;
 
@@ -3023,10 +3099,540 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
         res.setHeader("Content-Type", "video/mp4");
       } else if (safeName.endsWith(".jpg") || safeName.endsWith(".jpeg")) {
         res.setHeader("Content-Type", "image/jpeg");
+      } else if (safeName.endsWith(".ass")) {
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
       }
       res.sendFile(resolvedPath);
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || "Failed to stream video artifact" });
+    }
+  });
+
+  // --- EMPIRE OS // AI VIDEO STUDIO PHASE 1 APIS (SQLite Migration #4) ---
+  app.get("/api/video/studio/overview", (req, res) => {
+    try {
+      res.json({
+        success: true,
+        status: videoRenderingEngine.getPipelineStatus(),
+        projects: videoStudioStore.listProjects(),
+        characters: videoStudioStore.listCharacters(),
+        bgmAssets: videoStudioStore.listAssets("bgm_audio"),
+        referenceImages: videoStudioStore.listAssets("reference_image"),
+        exports: videoStudioStore.listExports(30),
+        pipelineJobs: videoStudioStore.listPipelineJobs(30),
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to load AI Video Studio overview" });
+    }
+  });
+
+  app.get("/api/video/projects", (req, res) => {
+    try {
+      const projects = videoStudioStore.listProjects();
+      res.json({ success: true, count: projects.length, projects });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to list video projects" });
+    }
+  });
+
+  app.get("/api/video/projects/:id", (req, res) => {
+    try {
+      const project = videoStudioStore.getProject(req.params.id);
+      if (!project) {
+        res.status(404).json({ success: false, error: "Project not found" });
+        return;
+      }
+      res.json({ success: true, project });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to load project" });
+    }
+  });
+
+  app.post("/api/video/projects", (req, res) => {
+    try {
+      const body = req.body || {};
+      const project = videoStudioStore.createProject({
+        title: typeof body.title === "string" ? body.title : "Untitled Malayalam Story",
+        prompt: typeof body.prompt === "string" ? body.prompt : "",
+        language: body.language,
+        targetDurationSec: body.targetDurationSec,
+        aspectRatio: body.aspectRatio,
+        fps: body.fps,
+        bgmAssetId: body.bgmAssetId ?? null,
+        bgmVolume: body.bgmVolume,
+        subtitlesEnabled: body.subtitlesEnabled,
+      });
+      res.json({ success: true, project });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Failed to create project" });
+    }
+  });
+
+  app.put("/api/video/projects/:id", (req, res) => {
+    try {
+      const updated = videoStudioStore.updateProject(req.params.id, req.body || {});
+      if (!updated) {
+        res.status(404).json({ success: false, error: "Project not found" });
+        return;
+      }
+      res.json({ success: true, project: updated });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Failed to update project" });
+    }
+  });
+
+  app.delete("/api/video/projects/:id", (req, res) => {
+    try {
+      const deleted = videoStudioStore.deleteProject(req.params.id);
+      if (!deleted) {
+        res.status(404).json({ success: false, error: "Project not found" });
+        return;
+      }
+      res.json({ success: true, deleted: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to delete project" });
+    }
+  });
+
+  app.post("/api/video/projects/clear", (_req, res) => {
+    try {
+      const dbCleared = videoStudioStore.clearAllProjectsAndQueue();
+      const imageCacheCleared = clearPollinationsImageCache();
+      res.json({
+        success: true,
+        cleared: {
+          ...dbCleared,
+          imageCacheCleared,
+        },
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || "Failed to clear video projects and queue",
+      });
+    }
+  });
+
+  app.post("/api/video/projects/plan-story", async (req, res) => {
+    try {
+      const body = req.body || {};
+      if (!body.prompt || typeof body.prompt !== "string" || !body.prompt.trim()) {
+        res.status(400).json({ success: false, error: "Story prompt is required." });
+        return;
+      }
+      if (body.clearPrevious === true) {
+        videoStudioStore.clearAllProjectsAndQueue();
+        clearPollinationsImageCache();
+      }
+      const result = await malayalamStoryPlanner.planStory({
+        prompt: body.prompt.trim(),
+        title: typeof body.title === "string" ? body.title : undefined,
+        language: body.language,
+        targetDurationSec: body.targetDurationSec,
+        aspectRatio: body.aspectRatio,
+        fps: body.fps === 60 ? 60 : 30,
+        characterIds: Array.isArray(body.characterIds) ? body.characterIds : undefined,
+        projectId: typeof body.projectId === "string" ? body.projectId : undefined,
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Malayalam story planning failed" });
+    }
+  });
+
+  app.post("/api/video/tts", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) {
+        res.status(400).json({ success: false, error: "Narration text is required." });
+        return;
+      }
+      const result = await generateMalayalamTts({
+        text,
+        mood: body.mood,
+        voice: body.voice,
+        style: typeof body.style === "string" ? body.style : undefined,
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Gemini Malayalam TTS failed" });
+    }
+  });
+
+  app.post("/api/assistant/tts", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) {
+        res.status(400).json({ success: false, error: "Text is required for Jarvis voice synthesis." });
+        return;
+      }
+      const result = await generateJarvisNeuralTts({
+        text,
+        voice: body.voice,
+        language: body.language,
+        style: typeof body.style === "string" ? body.style : undefined,
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Jarvis Neural TTS failed" });
+    }
+  });
+
+  app.post("/api/video/scenes/illustrate", async (req, res) => {
+    try {
+      const body = req.body || {};
+      if (Array.isArray(body.scenes)) {
+        const mood = body.mood;
+        const results = await Promise.all(
+          body.scenes.slice(0, 6).map((s: any) =>
+            generateSceneIllustrationSvg({
+              sceneTitle: String(s?.title || "Scene"),
+              visualPrompt: String(s?.visualPrompt || s?.title || "Story scene"),
+              mood,
+              cameraMotion: s?.cameraMotion,
+            })
+          )
+        );
+        res.json({ success: true, illustrations: results });
+        return;
+      }
+      const single = await generateSceneIllustrationSvg({
+        sceneTitle: String(body.sceneTitle || body.title || "Scene"),
+        visualPrompt: String(body.visualPrompt || body.prompt || "Story scene"),
+        mood: body.mood,
+        cameraMotion: body.cameraMotion,
+      });
+      res.json({ success: true, ...single });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Scene illustration generation failed" });
+    }
+  });
+
+  app.post("/api/video/scenes/photoreal", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const aspectRatio: "16:9" | "9:16" = body.aspectRatio === "9:16" ? "9:16" : "16:9";
+      const mood = body.mood;
+
+      if (Array.isArray(body.scenes)) {
+        const scenesInput = body.scenes.slice(0, 6);
+        const results = await Promise.all(
+          scenesInput.map((s: any, idx: number) =>
+            generatePhotorealisticSceneAsset({
+              sceneTitle: String(s?.title || `Scene ${idx + 1}`),
+              visualPrompt: String(s?.visualPrompt || s?.title || "Cinematic story scene"),
+              mood,
+              aspectRatio,
+              seed: typeof s?.seed === "number" ? s.seed : 2040 + idx * 137,
+            })
+          )
+        );
+        res.json({ success: true, scenes: results });
+        return;
+      }
+
+      const single = await generatePhotorealisticSceneAsset({
+        sceneTitle: String(body.sceneTitle || body.title || "Scene"),
+        visualPrompt: String(body.visualPrompt || body.prompt || "Cinematic story scene"),
+        mood,
+        aspectRatio,
+        seed: typeof body.seed === "number" ? body.seed : undefined,
+      });
+      res.json({ success: true, ...single });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Photorealistic scene generation failed" });
+    }
+  });
+
+  app.get("/api/video/pollinations-image", async (req, res) => {
+    try {
+      const targetUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+      if (!targetUrl || !isValidPollinationsUrl(targetUrl)) {
+        res.status(400).json({ success: false, error: "Invalid Pollinations image URL." });
+        return;
+      }
+      const fetched = await fetchPollinationsImageBuffer(targetUrl);
+      if (!fetched) {
+        res.status(502).json({ success: false, error: "Upstream image temporarily unavailable." });
+        return;
+      }
+      res.setHeader("Content-Type", fetched.mimeType);
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.send(fetched.buffer);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to proxy Pollinations image" });
+    }
+  });
+
+  app.post("/api/video/projects/:id/export", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = await videoRenderingEngine.renderProjectExport(req.params.id, {
+        subtitlesEnabled: body.subtitlesEnabled,
+        bgmAssetId: body.bgmAssetId,
+        bgmVolume: body.bgmVolume,
+        aspectRatio: body.aspectRatio,
+        fps: body.fps === 60 ? 60 : body.fps === 30 ? 30 : undefined,
+        waitForCompletion: body.waitForCompletion === true,
+      });
+      res.json({ success: result.job.status !== "FAILED", ...result });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Multi-scene export failed" });
+    }
+  });
+
+  app.get("/api/video/characters", (req, res) => {
+    try {
+      const projectId = typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+      const characters = videoStudioStore.listCharacters(projectId);
+      res.json({ success: true, count: characters.length, characters });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to list characters" });
+    }
+  });
+
+  app.post("/api/video/characters", (req, res) => {
+    try {
+      const body = req.body || {};
+      const character = videoStudioStore.createCharacter({
+        name: body.name,
+        title: body.title,
+        role: body.role,
+        voiceStyle: body.voiceStyle,
+        bio: body.bio,
+        colorHex: body.colorHex,
+        referenceImageAssetId: body.referenceImageAssetId ?? null,
+        defaultPrompt: body.defaultPrompt,
+        projectId: body.projectId ?? null,
+      });
+      res.json({ success: true, character });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Failed to create character" });
+    }
+  });
+
+  app.put("/api/video/characters/:id", (req, res) => {
+    try {
+      const updated = videoStudioStore.updateCharacter(req.params.id, req.body || {});
+      if (!updated) {
+        res.status(404).json({ success: false, error: "Character not found" });
+        return;
+      }
+      res.json({ success: true, character: updated });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Failed to update character" });
+    }
+  });
+
+  app.delete("/api/video/characters/:id", (req, res) => {
+    try {
+      const deleted = videoStudioStore.deleteCharacter(req.params.id);
+      if (!deleted) {
+        res.status(404).json({ success: false, error: "Character not found" });
+        return;
+      }
+      res.json({ success: true, deleted: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to delete character" });
+    }
+  });
+
+  app.get("/api/video/assets", (req, res) => {
+    try {
+      const type = typeof req.query.type === "string" ? (req.query.type as any) : undefined;
+      const assets = videoStudioStore.listAssets(type);
+      res.json({ success: true, count: assets.length, assets });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to list media assets" });
+    }
+  });
+
+  app.post("/api/video/assets/upload", (req, res) => {
+    try {
+      const { dataBase64, mimeType, originalName, projectId } = req.body || {};
+      if (!dataBase64 || typeof dataBase64 !== "string" || !mimeType || typeof mimeType !== "string") {
+        res.status(400).json({ success: false, error: "dataBase64 and mimeType are required." });
+        return;
+      }
+      const asset = videoStudioStore.saveUploadedBase64Asset({
+        dataBase64,
+        mimeType,
+        originalName: typeof originalName === "string" ? originalName : undefined,
+        projectId: typeof projectId === "string" ? projectId : null,
+      });
+      res.json({ success: true, asset });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Asset upload failed" });
+    }
+  });
+
+  app.get("/api/video/assets/:filename", (req, res) => {
+    try {
+      const rawName = req.params.filename || "";
+      const safeName = path.basename(rawName);
+      if (!safeName || safeName !== rawName || !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+        res.status(400).json({ success: false, error: "Invalid asset filename" });
+        return;
+      }
+      const assetsDir = path.resolve(videoStudioStore.getAssetsDir());
+      const resolvedPath = path.resolve(assetsDir, safeName);
+      if (!resolvedPath.startsWith(assetsDir + path.sep)) {
+        res.status(403).json({ success: false, error: "Forbidden path traversal" });
+        return;
+      }
+      if (!fs.existsSync(resolvedPath)) {
+        res.status(404).json({ success: false, error: "Asset not found" });
+        return;
+      }
+      const mimeByExt: Record<string, string> = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".ogg": "audio/ogg",
+        ".m4a": "audio/mp4",
+      };
+      const ext = path.extname(safeName).toLowerCase();
+      if (mimeByExt[ext]) {
+        res.setHeader("Content-Type", mimeByExt[ext]);
+      }
+      res.sendFile(resolvedPath);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to serve asset" });
+    }
+  });
+
+  app.get("/api/video/exports", (req, res) => {
+    try {
+      const exportsList = videoStudioStore.listExports(50);
+      res.json({ success: true, count: exportsList.length, exports: exportsList });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to list exports" });
+    }
+  });
+
+  app.get("/api/video/pipeline-jobs", (req, res) => {
+    try {
+      const jobs = videoStudioStore.listPipelineJobs(50);
+      res.json({ success: true, count: jobs.length, jobs });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to list pipeline jobs" });
+    }
+  });
+
+  app.get("/api/video/pipeline-jobs/:id", (req, res) => {
+    try {
+      const job = videoStudioStore.getPipelineJob(req.params.id);
+      if (!job) {
+        res.status(404).json({ success: false, error: "Pipeline job not found" });
+        return;
+      }
+      res.json({ success: true, job });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to fetch pipeline job" });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2D Floor Plan to 3D Cutaway & Exterior Elevation Studio API Routes
+  // ---------------------------------------------------------------------------
+  app.get("/api/arch/presets", (_req, res) => {
+    try {
+      const presets = [
+        { id: "kerala_3bhk", plan: getPresetFloorPlan("kerala_3bhk") },
+        { id: "courtyard_2bhk", plan: getPresetFloorPlan("courtyard_2bhk") },
+        { id: "duplex_contemporary", plan: getPresetFloorPlan("duplex_contemporary") },
+      ];
+      res.json({ success: true, presets });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to load presets" });
+    }
+  });
+
+  app.post("/api/arch/parse-floorplan", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl : undefined;
+      const imageBase64 = typeof body.imageBase64 === "string" ? body.imageBase64 : undefined;
+      const mimeType = typeof body.mimeType === "string" ? body.mimeType : undefined;
+      const prompt = typeof body.prompt === "string" ? body.prompt : undefined;
+      const presetId = typeof body.presetId === "string" ? body.presetId : undefined;
+
+      if (!imageDataUrl && !imageBase64 && (!prompt || !prompt.trim()) && !presetId) {
+        res.status(400).json({
+          success: false,
+          error: "Provide a 2D floor plan image (PNG/JPG), an architectural prompt, or a presetId.",
+        });
+        return;
+      }
+
+      const result = await parseFloorPlanWithVision({
+        imageDataUrl,
+        imageBase64,
+        mimeType,
+        prompt,
+        presetId,
+      });
+
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Floor plan analysis failed" });
+    }
+  });
+
+  app.post("/api/arch/exterior-elevation", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const normalizedPlan = body.plan
+        ? normalizeFloorPlanModel(body.plan)
+        : getPresetFloorPlan("kerala_3bhk");
+      const notes = typeof body.notes === "string" ? body.notes : "";
+      const variationIndex = Number.isFinite(Number(body.variationIndex)) ? Number(body.variationIndex) : 0;
+
+      const { prompt, pollinationsUrl } = buildExteriorElevationPrompt(normalizedPlan, notes, variationIndex);
+      const fallbackSvgDataUrl = buildExteriorFallbackSvgDataUrl(normalizedPlan);
+
+      const fetched = await fetchPollinationsImageBuffer(pollinationsUrl);
+      const imageUrl = fetched
+        ? `/api/arch/pollinations-proxy?url=${encodeURIComponent(pollinationsUrl)}`
+        : pollinationsUrl;
+
+      res.json({
+        success: true,
+        prompt,
+        pollinationsUrl,
+        imageUrl,
+        fallbackSvgDataUrl,
+        width: 1280,
+        height: 720,
+        cachedOnServer: Boolean(fetched),
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Exterior elevation generation failed" });
+    }
+  });
+
+  app.get("/api/arch/pollinations-proxy", async (req, res) => {
+    try {
+      const targetUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+      if (!targetUrl || !isValidPollinationsUrl(targetUrl)) {
+        res.status(400).json({ success: false, error: "Invalid Pollinations image URL." });
+        return;
+      }
+      const fetched = await fetchPollinationsImageBuffer(targetUrl);
+      if (!fetched) {
+        res.status(502).json({ success: false, error: "Upstream exterior render temporarily unavailable." });
+        return;
+      }
+      res.setHeader("Content-Type", fetched.mimeType);
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.send(fetched.buffer);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to proxy Pollinations render" });
     }
   });
 
@@ -3052,8 +3658,8 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     });
   }
 
-  const server = app.listen(PORT, "0.0.0.0", () => {
-    console.log(`[Empire OS] Server running on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`[Empire OS] Server running on http://${HOST}:${PORT}`);
     import("./core/app_builder/android_device_bridge").then(({ androidDeviceBridge }) => {
       androidDeviceBridge.start();
     }).catch((err) => {
@@ -3077,13 +3683,20 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     });
   });
 
+  let bindRetries = 0;
+  const MAX_BIND_RETRIES = 10;
   server.on("error", (err: any) => {
     if (err.code === "EADDRINUSE") {
-      console.error(`[Server] Port ${PORT} already in use. Retrying in 1.5s...`);
+      bindRetries++;
+      if (bindRetries > MAX_BIND_RETRIES) {
+        console.error(`[Server] Port ${PORT} remained in use after ${MAX_BIND_RETRIES} retries. Exiting.`);
+        process.exit(1);
+      }
+      console.error(`[Server] Port ${PORT} already in use. Retrying (${bindRetries}/${MAX_BIND_RETRIES}) in 500ms...`);
       setTimeout(() => {
         try { server.close(); } catch (_) {}
-        server.listen(PORT, "0.0.0.0");
-      }, 1500);
+        server.listen(PORT, HOST);
+      }, 500);
     } else {
       console.error("[Server] Express server error:", err);
     }
@@ -3094,16 +3707,29 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     if (isShuttingDown) return;
     isShuttingDown = true;
 
+    // Hard safeguard so keep-alive sockets or Vite/esbuild IPC can never stall restart
+    const hardExit = setTimeout(() => process.exit(0), 1200);
+    if (hardExit.unref) hardExit.unref();
+
     try { autonomousWorkLoop.stop(); } catch (_) {}
     try { taskScheduler.stopDaemonLoop(); } catch (_) {}
     try {
       const { androidDeviceBridge } = await import("./core/app_builder/android_device_bridge");
       androidDeviceBridge.stop();
     } catch (_) {}
-    try { databaseManager.checkpoint("TRUNCATE"); } catch (_) {}
+    try { databaseManager.checkpoint("PASSIVE"); } catch (_) {}
     try { databaseManager.close(); } catch (_) {}
+    try { (server as any).closeAllConnections?.(); } catch (_) {}
     try { server.close(); } catch (_) {}
-    try { if (viteServer) await viteServer.close(); } catch (_) {}
+    if (viteServer) {
+      try {
+        await Promise.race([
+          viteServer.close(),
+          new Promise((resolve) => setTimeout(resolve, 600)),
+        ]);
+      } catch (_) {}
+    }
+    clearTimeout(hardExit);
     process.exit(0);
   };
 

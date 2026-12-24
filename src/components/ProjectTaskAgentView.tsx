@@ -27,6 +27,7 @@ import {
   Sliders
 } from "lucide-react";
 import { AgentOrchestrationCanvas } from "./AgentOrchestrationCanvas";
+import { subscribeTabActions } from "../state/appActionBus";
 
 export interface ScheduledTaskStep {
   stepIndex: number;
@@ -191,6 +192,41 @@ export const ProjectTaskAgentView: React.FC = () => {
     loadData();
     const interval = setInterval(loadData, 3000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    return subscribeTabActions("project_agent", async (directive) => {
+      const act = (directive.action || "").toLowerCase().trim();
+      const params = directive.parameters || {};
+      if (act === "create_sprint_task") {
+        const title = String(params.title || params.prompt || "Autonomous Security & System Audit Task").trim();
+        try {
+          await fetch("/api/tasks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title,
+              category: params.category || "System",
+              priority: params.priority || "HIGH",
+              assignedAgent: params.assignedAgent || "SECURITY_SENTINEL",
+              steps: [
+                { name: "Analyze Directive", action: "system_diagnostics", payload: { depth: "full" } },
+                { name: "Verify Workspace State", action: "workspace_manager", payload: { action: "list" } },
+              ],
+            }),
+          });
+          setActiveSubTab("tasks");
+          setActionNotice(`Jarvis scheduled sprint task: "${title}"`);
+          setTimeout(() => setActionNotice(null), 4000);
+          loadData();
+        } catch (err) {
+          console.warn("[ProjectTaskAgent] Jarvis task creation error:", err);
+        }
+      } else if (act === "run_pending" || act === "execute_pending") {
+        setActiveSubTab("tasks");
+        handleRunAllPending();
+      }
+    });
   }, []);
 
   const handleDaemonControl = async (action: "start" | "pause" | "resume" | "stop") => {

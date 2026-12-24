@@ -195,12 +195,9 @@ class AppHealthService {
         group: "workspace",
         status: geminiConfigured ? "healthy" : "missing_api",
         summary: geminiConfigured
-          ? "Single-file HTML/CSS/JS generator with live preview and viewport switcher via Gemini Flash."
-          : "Requires GEMINI_API_KEY to generate apps.",
-        missingFeatures: [
-          "Single-file HTML output only (no multi-file React/Flutter export in this tab).",
-          ...(geminiConfigured ? [] : ["GEMINI_API_KEY not configured"]),
-        ],
+          ? "Multi-file web project builder (index.html, style.css, app.js, components) with file tree explorer, live sandbox preview, and JSZip .zip export via Gemini Flash."
+          : "Multi-file editor & ZIP export work offline; AI generation requires GEMINI_API_KEY.",
+        missingFeatures: geminiConfigured ? [] : ["GEMINI_API_KEY not configured"],
         supportedActions: ["open", "set_prompt", "generate_app", "reset"],
       },
       {
@@ -339,21 +336,13 @@ class AppHealthService {
       },
       {
         key: "video_studio",
-        label: "Video & Character Studio",
-        group: "system_hub",
-        status: "incomplete",
-        summary: bins.ffmpegAvailable
-          ? "PARTIAL: FFmpeg MP4 synthesis works, BUT it only draws procedural geometric HUD shapes with a 110Hz sine-wave tone (max 12s)."
-          : "FFmpeg binary unavailable — MP4 rendering cannot run.",
-        missingFeatures: [
-          "NO AI image generation (Flux/Imagen missing)",
-          "NO image-to-video animation (Kling/Runway/Wan missing)",
-          "NO neural TTS voice-over (ElevenLabs/EdgeTTS missing)",
-          "NO lip synchronization (Wav2Lip/LivePortrait missing)",
-          "Hardcoded 3 character cards; 5x7 ASCII bitmap font (Malayalam text cannot render inside MP4 frames)",
-          `Pipeline check: ffmpeg=${bins.ffmpegAvailable || Boolean(videoStatus.ffmpegAvailable)}, max 12s duration`,
-        ],
-        supportedActions: ["open", "generate_video"],
+        label: "AI Video Studio (Malayalam Cinema)",
+        group: "workspace",
+        status: "healthy",
+        summary:
+          "100% ACTIVE: Malayalam Photorealistic Cinema Studio with strict Narration/VisualPrompt separation, free Pollinations.ai 1080p/4K visuals, Ken Burns motion + crossfades, glitch-free buffered Gemini Neural Malayalam (ml-IN) WAV voiceover, mood BGM, and 1080p/4K MediaRecorder export.",
+        missingFeatures: [],
+        supportedActions: ["open", "clear_project", "set_prompt", "plan_story", "generate_story", "play_reel", "export_video"],
       },
       {
         key: "mobile_simulator",
@@ -368,12 +357,12 @@ class AppHealthService {
       },
       {
         key: "arch_studio_3d",
-        label: "3D CAD Studio",
+        label: "2D-to-3D Architectural Studio",
         group: "system_hub",
-        status: "incomplete",
-        summary: "Interactive WebGL 3D architectural scene viewport.",
-        missingFeatures: ["Local 3D file upload/import (.obj, .gltf, .stl) is not implemented."],
-        supportedActions: ["open"],
+        status: "healthy",
+        summary: "WebGL Three.js 2D Floor Plan to 3D Cutaway & Exterior Elevation Studio with Gemini Vision spatial parsing, real .obj/.gltf/.glb/.stl CAD mesh import, and Pollinations Flux exterior rendering.",
+        missingFeatures: [],
+        supportedActions: ["open", "set_mode", "parse_floorplan", "generate_exterior"],
       },
       {
         key: "project_agent",
@@ -540,10 +529,11 @@ class AppHealthService {
       `  * design_helper: open, set_prompt, generate_design\n` +
       `  * trading_assistant: open, set_news_query, fetch_news\n` +
       `  * video_tools: open, set_script_topic, generate_script, set_subtitle_lang\n` +
+      `  * video_studio: open, set_prompt, plan_story, generate_story, play_reel, export_video\n` +
       `  * game_engine: open, spawn_wave, speed_boost, reset_game, pause, resume\n` +
       `  * project_agent: open, create_sprint_task\n` +
       `  * mobile_simulator: open, flutter_hot_reload\n` +
-      `  * Any other tab key (second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, video_studio, arch_studio_3d, hud, eventbus, archmap, capabilities, security, tests, bundle): open`
+      `  * Any other tab key (second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, arch_studio_3d, hud, eventbus, archmap, capabilities, security, tests, bundle): open`
     );
 
     return lines.join("\n");

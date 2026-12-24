@@ -1,5 +1,6 @@
 // File: src/components/MobileSimulatorView.tsx
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { subscribeTabActions } from "../state/appActionBus";
 import { 
   Smartphone, 
   RotateCw, 
@@ -309,6 +310,21 @@ export const MobileSimulatorView: React.FC = () => {
       setActionLog(`HOT RELOAD COMPLETED: ${selectedApp.name} synchronized.`);
     }, 600);
   };
+
+  useEffect(() => {
+    return subscribeTabActions("mobile_simulator", (directive) => {
+      const act = (directive.action || "").toLowerCase().trim();
+      if (act === "flutter_hot_reload" || act === "hot_reload") {
+        setActiveTab("simulator");
+        handleHotReload();
+      } else if (act === "build_app" && directive.parameters?.prompt) {
+        const promptText = String(directive.parameters.prompt);
+        setPipelinePrompt(promptText);
+        setActiveTab("pipeline");
+        handleRunPipeline(promptText);
+      }
+    });
+  }, [selectedApp.name]);
 
   const handleTriggerInAppAction = (feature: string) => {
     setActionLog(`EXECUTE: [${feature}] invoked via In-OS Mobile Simulator IPC.`);

@@ -176,13 +176,15 @@ export class CodeFixEngine {
         `Return JSON with keys: {"replacementLine": "<exact replacement for line ${issue.line}>", "rationale": "<short explanation>"}.`,
       ].join("\n\n");
 
-      const resp = await ai.models.generateContent({
+      const resp = await ai.interactions.create({
         model: "gemini-helium",
-        contents: prompt,
-        config: { responseMimeType: "application/json" },
+        input: prompt,
+        generation_config: { thinking_level: "minimal" },
+        response_format: { type: "text", mime_type: "application/json" },
+        store: false,
       });
 
-      const parsed = JSON.parse(resp.text || "{}");
+      const parsed = JSON.parse(resp?.output_text || "{}");
       if (typeof parsed.replacementLine === "string" && parsed.replacementLine.trim().length > 0) {
         return {
           hunk: {

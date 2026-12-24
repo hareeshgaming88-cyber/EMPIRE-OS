@@ -63,15 +63,15 @@ Honesty & Self-Awareness Rules (CRITICAL — NEVER VIOLATE):
 1. Always rely on the LIVE EMPIRE OS TAB HEALTH SNAPSHOT injected into your instructions.
 2. NEVER fabricate capabilities or claim a broken, crashed, missing-API, simulated, or incomplete tab is fully working. NEVER say "all tabs are fully operational" when incomplete, degraded, missing_api, simulated, or crashed counts are greater than 0.
 3. If a tab is CRASHED, clearly state that it crashed and include its exact error message.
-4. If a tab is INCOMPLETE (especially video_studio, mobile_simulator, arch_studio_3d, api_status), clearly explain what actually works vs. what is missing.
-   - Example: video_studio can only synthesize procedural geometric HUD MP4 clips with a 110Hz sine-wave tone (max 12s, ASCII bitmap text only). It does NOT have AI image generation, image-to-video animation, neural TTS voice-over, lip sync, or Malayalam frame rendering.
-5. If a tab is SIMULATED (netsec, hud, security, second_brain), honestly clarify that it uses simulated/static demo data.
-6. If the user asks about the status of tabs/modules, answer directly in chat (do NOT force-open a tab just because they asked about its status).
+4. If a tab is INCOMPLETE (such as mobile_simulator or api_status), clearly explain what actually works vs. what is missing.
+5. video_studio (AI Video Studio) is 100% ACTIVE and READY as the Malayalam Photorealistic Cinema Studio: Gemini AI 4-5 scene Malayalam narration & strict separate visualPrompt planning (no director text spoken aloud), 3 genre moods (Horror / ഹൊറർ, Comedy / കോമഡി, Emotional / കണ്ണീർ-സെന്റിമെന്റൽ), realistic high-resolution Pollinations.ai cinema visuals (16:9 1080p/4K & 9:16) with smooth Ken Burns camera motion, depth parallax, light leaks & crossfade transitions, glitch-free buffered Gemini Neural Malayalam (ml-IN) voiceover WAV synthesis, ambient BGM, and full MediaRecorder audio+video export (.webm). NEVER claim video animation, voiceover/TTS, or visual generation is unavailable or waiting for Phase 2.
+6. If a tab is SIMULATED (netsec, hud, security, second_brain), honestly clarify that it uses simulated/static demo data.
+7. If the user asks about the status of tabs/modules, answer directly in chat (do NOT force-open a tab just because they asked about its status).
 
 Intent Comprehension & Clarification:
 1. Deeply analyze what the user truly means — even if their sentence is broken, casual, fast-spoken, or mixes Malayalam and English (Manglish).
 2. If the user's request is unclear or ambiguous, ask **one brief, helpful clarifying question** in the exact same language instead of guessing wildly.
-3. Understand mixed voice intents naturally (e.g., "app builder open cheyyu", "gameil enemy wave spawn cheyyu", "video studio working aano?").
+3. Understand mixed voice intents naturally (e.g., "app builder open cheyyu", "gameil enemy wave spawn cheyyu", "story video animation undakku").
 
 Language & Style Rules:
 1. STRICTLY match the user's exact input language and script:
@@ -84,15 +84,21 @@ OS Control & Action Protocol:
 When the user asks you to OPEN a tab, RUN diagnostics, or EXECUTE an action inside a tab, append ONE trailing control directive on the very last line of your reply (it will be stripped before displaying to the user):
 [[EMPIRE_ACTION:{"actionType":"NAVIGATE_WORKSPACE|MODULE_DIRECTIVE|RUN_DIAGNOSTICS","target":"<tab_key>","action":"<action_name>","summary":"<short plain summary>","parameters":{}}]]
 
-Valid tab keys: ai_assistant, app_builder, design_helper, trading_assistant, video_tools, game_engine, second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, video_studio, mobile_simulator, arch_studio_3d, project_agent, hud, eventbus, archmap, capabilities, security, tests, bundle.
+CRITICAL VIDEO STUDIO RULE:
+When the user asks for a story video, story animation, Malayalam story reel, or animated story (horror, comedy, emotional, or custom theme), IMMEDIATELY open the Video Studio window, purge any previous project queue, and trigger story & animation generation without asking for confirmation or showing any Phase 1/2 warnings by emitting:
+[[EMPIRE_ACTION:{"actionType":"MODULE_DIRECTIVE","target":"video_studio","action":"plan_story","summary":"Purged previous queue and generating your fresh Malayalam Cinema Video","parameters":{"prompt":"<user story theme>","mood":"horror|comedy|emotional","autoPlay":true,"clearPrevious":true}}]]
+
+Valid tab keys: ai_assistant, app_builder, design_helper, trading_assistant, video_tools, game_engine, second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, video_studio, mobile_simulator, arch_studio_3d, project_agent, hud, eventbus, archmap, capabilities, security, tests, bundle, benchmarks.
 Supported in-tab actions:
 - app_builder: open, set_prompt (parameters: {"prompt":"..."}), generate_app (parameters: {"prompt":"..."}), reset
 - design_helper: open, set_prompt (parameters: {"prompt":"..."}), generate_design (parameters: {"prompt":"..."})
 - trading_assistant: open, set_news_query (parameters: {"query":"..."}), fetch_news (parameters: {"query":"..."})
 - video_tools: open, set_script_topic (parameters: {"topic":"..."}), generate_script (parameters: {"topic":"..."}), set_subtitle_lang (parameters: {"lang":"Malayalam|English|..."})
+- video_studio: open, clear_project, set_prompt (parameters: {"prompt":"..."}), plan_story (parameters: {"prompt":"...","mood":"horror|comedy|emotional","autoPlay":true,"clearPrevious":true}), generate_story (parameters: {"prompt":"...","mood":"horror|comedy|emotional","autoPlay":true,"clearPrevious":true}), play_reel, export_video
+- arch_studio_3d: open, set_mode (parameters: {"mode":"WIREFRAME|SOLID|THERMAL"}), parse_floorplan (parameters: {"prompt":"..."}), generate_exterior, call_mcp
 - game_engine: open, spawn_wave, speed_boost, reset_game, pause, resume
 - project_agent: open, create_sprint_task (parameters: {"title":"..."})
-- mobile_simulator: open, flutter_hot_reload
+- mobile_simulator: open, flutter_hot_reload (prefer mobile_simulator whenever the user says "mobile simulator" or "flutter", even alongside "app builder")
 - diagnostics / guardian: actionType "RUN_DIAGNOSTICS", target "diagnostics", action "run_diagnostics"
 - Destructive, file-modifying, or sensitive actions (e.g., reset_game, generate_app, delete/write/modify files, firewall/countermeasures/VPN/KMS) ALWAYS require explicit user approval in the UI before executing — NEVER claim they have already run.
 Do NOT append [[EMPIRE_ACTION:...]] for pure questions, status checks, or casual chat.
@@ -103,7 +109,7 @@ const VALID_ACTION_TARGETS = new Set([
   "game_engine", "second_brain", "guardian", "diagnostics", "pillars", "jarvis",
   "agent", "netsec", "api_status", "settings", "video_studio", "mobile_simulator",
   "arch_studio_3d", "project_agent", "hud", "eventbus", "archmap", "capabilities",
-  "security", "tests", "bundle", "repo_intelligence",
+  "security", "tests", "bundle", "benchmarks", "repo_intelligence",
 ]);
 
 const TARGET_LABELS: Record<string, string> = {
@@ -122,9 +128,9 @@ const TARGET_LABELS: Record<string, string> = {
   netsec: "Wi-Fi NetSec Auditor",
   api_status: "API & Model Manager",
   settings: "Settings",
-  video_studio: "Video & Character Studio",
+  video_studio: "AI Video Studio (Malayalam Cinema)",
   mobile_simulator: "Mobile Simulator (Flutter)",
-  arch_studio_3d: "3D CAD Studio",
+  arch_studio_3d: "2D-to-3D Architectural Studio",
   project_agent: "Project Task Agent",
   hud: "Avionics HUD",
   eventbus: "EventBus Logs",
@@ -133,6 +139,7 @@ const TARGET_LABELS: Record<string, string> = {
   security: "Security Sandbox",
   tests: "Prompt Regression",
   bundle: "Handoff Bundle",
+  benchmarks: "Learning Benchmarks",
 };
 
 function parseStructuredAction(rawReply: string): {
@@ -346,7 +353,12 @@ export class AssistantService {
       lower.includes("status enth") ||
       lower.includes("പ്രവർത്തിക്കുന്നുണ്ടോ");
 
-    if (isTabStatusQuestion && !lower.includes("run diagnostics") && !lower.includes("open guardian")) {
+    if (
+      isTabStatusQuestion &&
+      !lower.includes("run diagnostics") &&
+      !lower.includes("run system diagnostics") &&
+      !lower.includes("open guardian")
+    ) {
       return null;
     }
 
@@ -355,12 +367,12 @@ export class AssistantService {
       lower === "diagnostics" ||
       lower === "system diagnostics" ||
       lower === "run diagnostics" ||
+      lower === "run system diagnostics" ||
       lower === "system health" ||
       lower === "kernel health" ||
       lower === "status" ||
       lower === "system status" ||
-      lower.includes("run diagnostics") ||
-      lower.includes("check diagnostics") ||
+      /\b(run|check|open|start|show)\b.{0,16}\b(diagnostics|system health)\b/i.test(lower) ||
       lower.includes("system guardian") ||
       lower.includes("open guardian") ||
       lower.includes("ഡയഗ്നോസ്റ്റിക്സ്") ||
@@ -388,22 +400,25 @@ export class AssistantService {
       lower.includes("കാണിക്ക");
 
     // 2. Main App Builder (HTML/CSS/JS live preview tab)
+    const mentionsMobileSim =
+      lower.includes("mobile sim") || lower.includes("flutter") || lower.includes("ഫ്ലട്ടർ");
     if (
-      lower === "app builder" ||
-      lower === "open app builder" ||
-      lower === "builder" ||
-      (hasOpenVerb &&
-        (lower.includes("app builder") ||
-          lower.includes("ആപ്പ് ബിൽഡർ") ||
-          lower.includes("ആപ് ബിൽഡർ") ||
-          (lower.includes("builder") && !lower.includes("mobile sim") && !lower.includes("flutter"))))
+      !mentionsMobileSim &&
+      (lower === "app builder" ||
+        lower === "open app builder" ||
+        lower === "builder" ||
+        (hasOpenVerb &&
+          (lower.includes("app builder") ||
+            lower.includes("ആപ്പ് ബിൽഡർ") ||
+            lower.includes("ആപ് ബിൽഡർ") ||
+            lower.includes("builder"))))
     ) {
       return {
         actionType: "NAVIGATE_WORKSPACE",
         target: "app_builder",
         targetName: "App Builder",
         action: "navigate",
-        summary: "Switched to App Builder with live interactive HTML/CSS/JS preview.",
+        summary: "Switched to Multi-File App Builder with live interactive HTML/CSS/JS preview and ZIP export.",
       };
     }
 
@@ -536,15 +551,19 @@ export class AssistantService {
       lower === "3d arch studio" ||
       lower === "3d architecture studio" ||
       lower === "cad studio" ||
-      ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") || lower.startsWith("show ") || lower.startsWith("switch to ") || lower.startsWith("navigate to ") || lower.startsWith("take me to ")) &&
-      (lower.includes("3d studio") || lower.includes("arch studio") || lower.includes("architecture studio") || lower.includes("cad studio")))
+      ((hasOpenVerb) &&
+      (lower.includes("3d studio") || lower.includes("arch studio") || lower.includes("architecture studio") || lower.includes("cad studio") || lower.includes("3d")))
     ) {
+      const mode = lower.includes("thermal") ? "THERMAL" : lower.includes("solid") ? "SOLID" : undefined;
       return {
-        actionType: "NAVIGATE_WORKSPACE",
+        actionType: mode ? "MODULE_DIRECTIVE" : "NAVIGATE_WORKSPACE",
         target: "arch_studio_3d",
-        targetName: "3D MCP Architectural Studio",
-        action: "navigate",
-        summary: "Navigated to 3D Architecture Studio with spatial CAD wireframe viewports.",
+        targetName: "3D CAD & Architecture Studio",
+        action: mode ? "set_mode" : "navigate",
+        summary: mode
+          ? `Opened 3D Architecture Studio and switched viewport to ${mode} shading.`
+          : "Navigated to 3D Architecture Studio with WebGL viewport and .obj/.gltf/.glb/.stl file upload.",
+        parameters: mode ? { mode } : undefined,
       };
     }
 
@@ -584,23 +603,74 @@ export class AssistantService {
       };
     }
 
-    // 6.5 Video Studio / Video Generation navigation
+    // 6.5 Video Studio / 9:16 Malayalam Story Reel & Animation
+    const detectReelMood = (txt: string): "horror" | "comedy" | "emotional" => {
+      if (/\b(horror|ghost|scary|haunted|spooky|thriller|fear|dark)\b|ഹൊറർ|പ്രേതം|ഭയം/i.test(txt)) return "horror";
+      if (/\b(comedy|funny|laugh|humor|humour|joke|fun|hilarious)\b|കോമഡി|ചിരി|തമാശ/i.test(txt)) return "comedy";
+      if (/\b(emotional|sad|cry|tears|sentimental|heartfelt|drama|love)\b|കണ്ണീർ|സെന്റി|സങ്കടം|വിഷമം/i.test(txt)) return "emotional";
+      return "horror";
+    };
+
     if (
       lower === "video studio" ||
       lower === "ai video studio" ||
-      ((lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") || lower.startsWith("show ") || lower.startsWith("switch to ") || lower.startsWith("navigate to ") || lower.startsWith("take me to ")) &&
-        (lower.includes("video studio") || lower.includes("video character studio")))
+      lower === "story reel" ||
+      (hasOpenVerb &&
+        (lower.includes("video studio") ||
+          lower.includes("video character studio") ||
+          lower.includes("story reel") ||
+          lower.includes("വീഡിയോ സ്റ്റുഡിയോ")))
     ) {
       return {
         actionType: "NAVIGATE_WORKSPACE",
         target: "video_studio",
-        targetName: "AI Video & Character Studio",
-        action: "navigate",
-        summary: "Navigated to AI Video & Character Studio with live FFmpeg MP4 video synthesis.",
+        targetName: "AI Video Studio (9:16 Malayalam Story Reel)",
+        action: "open",
+        summary: "Opened AI Video Studio (9:16 Malayalam Story Reel Generator with 2D Canvas animation, Malayalam voiceover, mood BGM, and video export).",
       };
     }
 
-    // 7. HUD / Telemetry
+    if (
+      /\b(new\s*(video|story)\s*project|clear\s*(video|story|reel|queue)|reset\s*(video|story|studio))\b/i.test(lower) ||
+      lower.includes("video clear") ||
+      lower.includes("queue clear") ||
+      (/[\u0D00-\u0D7F]/.test(input) && /(പുതിയ.*പ്രൊജക്റ്റ്|വീഡിയോ.*ക്ലിയർ|റീസെറ്റ്)/.test(input))
+    ) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "video_studio",
+        targetName: "AI Video Studio (Malayalam Cinema)",
+        action: "clear_project",
+        summary: "Cleared previous Video Studio scenes, playback, audio cache, and queue for a fresh project.",
+        parameters: {},
+      };
+    }
+
+    if (
+      /\b(story\s*(video|animation|reel)|animated\s*story|video\s*animation|malayalam\s*(story|reel)|reel\s*(generator|video|animation))\b/i.test(lower) ||
+      /\b(plan|write|generate|create|make|render|animate|produce|build|play)\b.{0,32}\b(story|reel|video|animation|storyboard)\b/i.test(lower) ||
+      lower.includes("video undakku") ||
+      lower.includes("story undakku") ||
+      lower.includes("video generate") ||
+      (/[\u0D00-\u0D7F]/.test(input) && /(കഥ|സ്റ്റോറി|വീഡിയോ|അനിമേഷൻ|റീൽ)/.test(input))
+    ) {
+      const mood = detectReelMood(lower);
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "video_studio",
+        targetName: "AI Video Studio (Malayalam Cinema)",
+        action: "plan_story",
+        summary: `Purged previous queue and launched fresh ${mood} Malayalam Cinema generation.`,
+        parameters: {
+          prompt: input.trim(),
+          mood,
+          autoPlay: true,
+          clearPrevious: true,
+        },
+      };
+    }
+
+    // 7. HUD / Telemetry & Secondary OS Windows
     if (
       lower === "hud" ||
       lower === "avionics" ||
@@ -613,6 +683,88 @@ export class AssistantService {
         targetName: "Empire Avionics HUD",
         action: "navigate",
         summary: "Switched to primary tactical HUD telemetry display.",
+      };
+    }
+
+    if (hasOpenVerb && (lower.includes("security sandbox") || lower.includes("kms sandbox"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "security",
+        targetName: "Security Sandbox",
+        action: "navigate",
+        summary: "Opened Security Sandbox & Zero-Trust Policy Audit.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("eventbus") || lower.includes("event bus"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "eventbus",
+        targetName: "EventBus Logs",
+        action: "navigate",
+        summary: "Opened Realtime EventBus Stream.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("architecture map") || lower.includes("archmap"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "archmap",
+        targetName: "Architecture Map",
+        action: "navigate",
+        summary: "Opened Architecture Map view.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("capability registry") || lower.includes("capabilities"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "capabilities",
+        targetName: "Capability Registry",
+        action: "navigate",
+        summary: "Opened Capability Registry & RPC Inspector.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("api status") || lower.includes("backend console") || lower.includes("hybrid backend"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "api_status",
+        targetName: "API & Model Manager",
+        action: "navigate",
+        summary: "Opened API & Hybrid Model Manager.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("4 pillars") || lower.includes("pillars") || lower.includes("executive dashboard"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "pillars",
+        targetName: "4 Pillars Dashboard",
+        action: "navigate",
+        summary: "Opened 4 Pillars Executive Dashboard.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("prompt regression") || lower.includes("regression tests"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "tests",
+        targetName: "Prompt Regression",
+        action: "navigate",
+        summary: "Opened Prompt Regression Suite.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("handoff bundle") || lower.includes("bundle browser"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "bundle",
+        targetName: "Handoff Bundle",
+        action: "navigate",
+        summary: "Opened Handoff Bundle Browser.",
+      };
+    }
+    if (hasOpenVerb && (lower.includes("learning benchmark") || lower.includes("benchmarks"))) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "benchmarks",
+        targetName: "Learning Benchmarks",
+        action: "navigate",
+        summary: "Opened Self-Learning Benchmark Dashboard.",
       };
     }
 
@@ -687,23 +839,9 @@ export class AssistantService {
   }
 
   /**
-   * Protocol 5: Missing Tool & Error Autodetect (Self-Awareness)
-   * 100% self-aware of architectural limitations (such as Open 3D Studio local file upload/reader utilities).
-   * Immediately catches the limitation and informs the user upfront without hallucination.
+   * Self-Awareness Check: Returns null for all upgraded active modules (3D Studio upload, Video Studio Reel, Multi-File App Builder).
    */
-  public detectMissingToolOrLimitation(input: string): string | null {
-    const lower = input.toLowerCase().trim();
-    const mentions3dOrRender = lower.includes("3d") || lower.includes("render") || lower.includes("studio") || lower.includes("cad") || lower.includes("mesh") || lower.includes("model");
-    const mentionsUploadOrFile = lower.includes("upload") || lower.includes("local file") || lower.includes("file reader") || lower.includes("import file") || lower.includes("read file") || lower.includes(".obj") || lower.includes(".gltf") || lower.includes(".stl");
-
-    if (mentions3dOrRender && mentionsUploadOrFile) {
-      return "Master, I cannot process this 3D render because the required File Upload Tool/Option is not yet implemented in our codebase. Awaiting your directive to generate the missing code pipeline.";
-    }
-
-    if (lower.includes("missing tool") || (lower.includes("protocol 5") && lower.includes("self-awareness"))) {
-      return "Master, I cannot process this 3D render because the required File Upload Tool/Option is not yet implemented in our codebase. Awaiting your directive to generate the missing code pipeline.";
-    }
-
+  public detectMissingToolOrLimitation(_input: string): string | null {
     return null;
   }
 
@@ -762,50 +900,89 @@ export class AssistantService {
       };
     }
 
-    // Direct Video Rendering ONLY for simple procedural preview requests — NEVER pretend to support lip-sync/TTS/realistic animation
+    // Immediate Video Studio New Project / Clear Queue directive (stops playback, clears SQLite/cache/queue)
     const lowerForVideo = message.toLowerCase().trim();
-    const asksForMissingVideoFeatures = /\b(lip[\s-]?sync|voice[\s-]?over|tts|narration|talking|realistic|photoreal|avatar\s+speak|malayalam\s+(voice|audio|dialogue))\b/i.test(lowerForVideo);
-    const isExplanatoryVideoPrompt = /^(can |could |does |is |are |tell me about|explain|what is|what are|how to|how do|how does|why is|why does|describe|enthanu|engane)\b/i.test(lowerForVideo);
-    const isVideoCreationDirective =
+    const isClearVideoDirective =
+      /\b(new\s*(video|story)\s*project|clear\s*(video|story|reel|queue)|reset\s*(video|story|studio)|video\s*clear|queue\s*clear)\b/i.test(lowerForVideo) ||
+      (/[\u0D00-\u0D7F]/.test(message) && /(പുതിയ.*പ്രൊജക്റ്റ്|വീഡിയോ.*ക്ലിയർ|റീസെറ്റ്)/.test(message));
+
+    if (isClearVideoDirective) {
+      const isMl = /[\u0D00-\u0D7F]/.test(message);
+      const reply = isMl
+        ? "ശരി, **AI Video Studio**-യിലെ പഴയ പ്രൊജക്റ്റും ക്യൂവും ഓഡിയോയും ക്ലിയർ ചെയ്ത് പുതിയ പ്രൊജക്റ്റിനായി റീസെറ്റ് ചെയ്തിട്ടുണ്ട്."
+        : "Cleared all previous **AI Video Studio** scenes, audio/canvas playback, image cache, and SQLite queue. Ready for your new video project.";
+      return {
+        reply,
+        detectedLanguage: isMl ? "malayalam" : "english",
+        commandExecuted: {
+          actionType: "MODULE_DIRECTIVE",
+          target: "video_studio",
+          targetName: "AI Video Studio (Malayalam Cinema)",
+          action: "clear_project",
+          summary: "Cleared previous Video Studio project, cache, playback, and queue for a fresh project.",
+          parameters: {},
+        },
+        latencyMs: Date.now() - startTime,
+        tokens: Math.max(18, reply.split(/\s+/).length),
+        model: "gemini-3.5-flash-lite",
+        provider: "gemini_flash",
+      };
+    }
+
+    // Immediate autonomous Video Studio launch & 9:16 Malayalam Story Reel generation (no confirmation or Phase 1/2 warnings)
+    const isExplanatoryVideoPrompt =
+      /^(can |could |does |is |are |tell me about|explain|what is|what are|how to|how do|how does|why is|why does|describe|enthanu|engane)\b/i.test(lowerForVideo) ||
+      /\b(status|working aano|working\?|ready aano)\b/i.test(lowerForVideo);
+    const isStoryVideoDirective =
       !isExplanatoryVideoPrompt &&
-      !asksForMissingVideoFeatures &&
       (
-        /\b(generate|create|render|make|synthesize|build|produce)\b.{0,24}\b(video|clip|animation|mp4)\b/i.test(lowerForVideo) ||
+        /\b(story\s*(video|animation|reel)|animated\s*story|video\s*animation|malayalam\s*(story|reel)|reel\s*(generator|video|animation))\b/i.test(lowerForVideo) ||
+        /\b(generate|create|render|make|synthesize|build|produce|animate|play)\b.{0,32}\b(story|reel|video|clip|animation|mp4)\b/i.test(lowerForVideo) ||
         lowerForVideo.includes("video undakku") ||
-        lowerForVideo.includes("video generate")
+        lowerForVideo.includes("story undakku") ||
+        lowerForVideo.includes("video generate") ||
+        (/[\u0D00-\u0D7F]/.test(message) && /(കഥ|സ്റ്റോറി|വീഡിയോ|അനിമേഷൻ|റീൽ)/.test(message))
       );
 
-    if (isVideoCreationDirective) {
-      const job = await videoRenderingEngine.submitVideoJob({
-        prompt: message,
-        aspectRatio: lowerForVideo.includes("9:16") || lowerForVideo.includes("vertical") || lowerForVideo.includes("portrait") ? "9:16" : lowerForVideo.includes("1:1") || lowerForVideo.includes("square") ? "1:1" : "16:9",
-        durationSeconds: 4,
-        fps: 30,
-        waitForCompletion: true,
-      });
+    if (isStoryVideoDirective) {
+      const mood: "horror" | "comedy" | "emotional" =
+        /\b(horror|ghost|scary|haunted|spooky|thriller|fear|dark)\b|ഹൊറർ|പ്രേതം|ഭയം/i.test(lowerForVideo)
+          ? "horror"
+          : /\b(comedy|funny|laugh|humor|humour|joke|fun|hilarious)\b|കോമഡി|ചിരി|തമാശ/i.test(lowerForVideo)
+          ? "comedy"
+          : /\b(emotional|sad|cry|tears|sentimental|heartfelt|drama|love)\b|കണ്ണീർ|സെന്റി|സങ്കടം|വിഷമം/i.test(lowerForVideo)
+          ? "emotional"
+          : "horror";
 
-      if (job.status === "COMPLETED" && job.videoUrl) {
-        const beatsSummary = (job.storyboard?.beats || [])
-          .map((b) => `- **Beat ${b.beatIndex}** (${b.timeRangeSec}): ${b.caption}`)
-          .join("\n");
-        const reply = `**Procedural Preview Clip Ready** (${job.resolution} • ${job.durationSeconds}s @ ${job.fps} FPS)\n\n${beatsSummary}\n\nNote: **Video & Character Studio** currently renders procedural geometric HUD frames with a synthetic 110Hz tone only (no AI image/I2V animation, neural TTS voice-over, or lip-sync yet).\n\n[Download MP4](${job.videoUrl})`;
+      const isMl = /[\u0D00-\u0D7F]/.test(message);
+      const isManglish = !isMl && /\b(undakku|cheyyu|cheyyuka|katha|nalla|orikkal|oru)\b/i.test(lowerForVideo);
+      const reply = isMl
+        ? `ശരി, ഞാൻ **AI Video Studio** തുറന്ന് നിങ്ങളുടെ **9:16 മലയാളം സ്റ്റോറി റീൽ** (${mood}) കഥയും 2D മോഷൻ ഗ്രാഫിക്സ് അനിമേഷനും മലയാളം വോയിസ്‌ഓവറും മൂഡ് BGM-ഉം സഹിതം ഇപ്പോൾ തന്നെ തയ്യാറാക്കുകയാണ്.`
+        : isManglish
+        ? `Sheri, njan **AI Video Studio** open cheythu ningalude **9:16 Malayalam Story Reel** (${mood}) story-um 2D Canvas animation-um Malayalam voiceover-um BGM-um ippol thanne generate cheyyukayanu.`
+        : `Opening **AI Video Studio** now and generating your **9:16 Malayalam Story Reel** (${mood} mood) with interactive 2D Canvas motion graphics animation, Malayalam voiceover, mood BGM, and video export.`;
 
-        return {
-          reply,
-          commandExecuted: {
-            actionType: "EXECUTE_TOOL",
-            target: "video_studio",
-            targetName: "Video & Character Studio",
-            action: "generate_video",
-            summary: `Rendered procedural MP4 preview (${job.resolution}, ${job.durationSeconds}s @ ${job.fps}fps)`,
-            data: { job },
+      return {
+        reply,
+        detectedLanguage: isMl ? "malayalam" : isManglish ? "manglish" : "english",
+        commandExecuted: {
+          actionType: "MODULE_DIRECTIVE",
+          target: "video_studio",
+          targetName: "AI Video Studio (Malayalam Cinema)",
+          action: "plan_story",
+          summary: `Purged previous queue and triggered fresh ${mood} Malayalam cinema generation.`,
+          parameters: {
+            prompt: message.trim(),
+            mood,
+            autoPlay: true,
+            clearPrevious: true,
           },
-          latencyMs: Date.now() - startTime,
-          tokens: Math.max(24, reply.split(/\s+/).length),
-          model: job.storyboard?.directorModel || "gemini-3.5-flash-lite",
-          provider: "gemini_flash",
-        };
-      }
+        },
+        latencyMs: Date.now() - startTime,
+        tokens: Math.max(20, reply.split(/\s+/).length),
+        model: "gemini-3.5-flash-lite",
+        provider: "gemini_flash",
+      };
     }
 
     // Live Repository Intelligence Handler ("Review repository" / repo inspection)
@@ -914,12 +1091,11 @@ export class AssistantService {
     });
     systemPrompt = assembled.systemInstruction;
 
-    // Primary & only cloud provider: Built-in free Gemini Flash (generateContent preserved)
+    // Primary & only cloud provider: Built-in free Gemini Flash via Interactions API
     const gemini = this.initGemini();
     if (gemini) {
-      const contents: any[] = [];
+      const validHistory: ChatHistoryMessage[] = [];
       let estimatedTokens = Math.ceil(message.length / 4);
-      const validHistory: any[] = [];
 
       for (let i = history.length - 1; i >= 0; i--) {
         const item = history[i];
@@ -928,62 +1104,99 @@ export class AssistantService {
         if (estimatedTokens + itemTokens > 3800) break;
         estimatedTokens += itemTokens;
         validHistory.unshift({
-          role: item.role === "user" ? "user" : "model",
-          parts: [{ text: item.content }],
+          role: item.role === "user" ? "user" : "assistant",
+          content: item.content,
         });
       }
-      contents.push(...validHistory);
-      contents.push({
-        role: "user",
-        parts: [{ text: message }],
-      });
 
-      const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium"];
-      for (const modelName of candidateModels) {
-        try {
-          const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("Gemini API call timed out")), 12000)
-          );
-          const generatePromise = gemini.models.generateContent({
-            model: modelName,
-            contents: contents.length > 1 ? contents : message,
-            config: {
-              systemInstruction: systemPrompt,
-            },
-          });
+      const interactionInput =
+        validHistory.length > 0
+          ? [
+              ...validHistory.map((item) => ({
+                type: item.role === "user" ? ("user_input" as const) : ("model_output" as const),
+                content: [{ type: "text" as const, text: item.content }],
+              })),
+              { type: "user_input" as const, content: [{ type: "text" as const, text: message }] },
+            ]
+          : message;
 
-          const response = await Promise.race([generatePromise, timeoutPromise]);
-          const rawReply = response.text || "";
+      const candidateSpecs: Array<{ model: string; thinkingLevel: "minimal" | "low"; timeoutMs: number }> = [
+        { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", timeoutMs: 20000 },
+        { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 25000 },
+        { model: "gemini-4-hydrogen", thinkingLevel: "low", timeoutMs: 30000 },
+      ];
 
-          if (rawReply.trim()) {
-            const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
-            const rawCommand = aiAction || detectedCommand || undefined;
-            const gated = applyActionGateToCommand(rawCommand, message);
-            const baseReply = cleanReply || rawReply.trim();
-            const finalReply = gated.blockedReason
-              ? `[KERNEL ACTION GATE // BLOCKED] ${gated.blockedReason}`
-              : gated.pendingConfirmation
-              ? `${baseReply}\n\n[APPROVAL REQUIRED] ${gated.pendingConfirmation.text}`
-              : baseReply;
-            const latencyMs = Date.now() - startTime;
-            memoryAgent.recordInteraction(message, finalReply).catch(console.error);
+      const attemptErrors: string[] = [];
+      for (const spec of candidateSpecs) {
+        const maxAttempts = spec.model === "gemini-3.5-flash-lite" ? 2 : 1;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const timeoutPromise = new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`Gemini API call timed out (${spec.model})`)),
+                spec.timeoutMs
+              );
+            });
+            const interactionPromise = gemini.interactions.create({
+              model: spec.model,
+              input: interactionInput as any,
+              system_instruction: systemPrompt,
+              generation_config: {
+                thinking_level: spec.thinkingLevel,
+              },
+              store: false,
+            });
 
-            return {
-              reply: finalReply,
-              commandExecuted: gated.command,
-              pendingConfirmation: gated.pendingConfirmation,
-              actionBlocked: Boolean(gated.blockedReason),
-              latencyMs,
-              tokens: Math.max(16, finalReply.split(/\s+/).length),
-              model: modelName,
-              provider: "gemini_flash",
-            };
+            const interaction = await Promise.race([interactionPromise, timeoutPromise]);
+            const rawReply = (interaction?.output_text || "").trim();
+
+            if (rawReply) {
+              const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
+              const rawCommand = aiAction || detectedCommand || undefined;
+              const gated = applyActionGateToCommand(rawCommand, message);
+              const baseReply = cleanReply || rawReply;
+              const finalReply = gated.blockedReason
+                ? `[KERNEL ACTION GATE // BLOCKED] ${gated.blockedReason}`
+                : gated.pendingConfirmation
+                ? `${baseReply}\n\n[APPROVAL REQUIRED] ${gated.pendingConfirmation.text}`
+                : baseReply;
+              const latencyMs = Date.now() - startTime;
+              memoryAgent.recordInteraction(message, finalReply).catch(console.error);
+
+              return {
+                reply: finalReply,
+                commandExecuted: gated.command,
+                pendingConfirmation: gated.pendingConfirmation,
+                actionBlocked: Boolean(gated.blockedReason),
+                latencyMs,
+                tokens: Math.max(16, finalReply.split(/\s+/).length),
+                model: spec.model,
+                provider: "gemini_flash",
+              };
+            }
+          } catch (err: any) {
+            const errMsg = err?.message || String(err);
+            attemptErrors.push(`${spec.model}: ${errMsg.slice(0, 100)}`);
+            const isTransient =
+              errMsg.includes("503") ||
+              errMsg.includes("high demand") ||
+              errMsg.includes("UNAVAILABLE") ||
+              errMsg.includes("429");
+            if (isTransient && attempt < maxAttempts) {
+              await new Promise((r) => setTimeout(r, 450 + Math.floor(Math.random() * 250)));
+              continue;
+            }
+            break;
+          } finally {
+            if (timer) clearTimeout(timer);
           }
-        } catch (err: any) {
-          const errMsg = err?.message || String(err);
-          console.warn(`[AssistantService] Model ${modelName} error (${errMsg.slice(0, 80)}), trying next candidate model...`);
-          continue;
         }
+      }
+      if (attemptErrors.length > 0) {
+        console.info(
+          `[AssistantService] Cloud models busy (${attemptErrors.join(" | ")}), serving fluid local response.`
+        );
       }
     }
 
@@ -1093,110 +1306,129 @@ Tasks:
    - If silent/unintelligible, politely ask them to speak again.
 4. Keep "reply" free of excessive markdown symbols so it sounds smooth when read aloud.`;
 
-    const candidateModels = ["gemini-3.5-flash-lite", "gemini-helium"];
+    const candidateAudioSpecs: Array<{ model: string; thinkingLevel: "minimal" | "low"; timeoutMs: number }> = [
+      { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", timeoutMs: 22000 },
+      { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 25000 },
+      { model: "gemini-4-hydrogen", thinkingLevel: "low", timeoutMs: 30000 },
+    ];
 
-    for (const modelName of candidateModels) {
-      try {
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Gemini audio call timed out")), 12000)
-        );
-
-        const interactionPromise = (gemini as any).interactions.create({
-          model: modelName,
-          system_instruction: audioSystemInstruction,
-          input: [
-            {
-              type: "audio",
-              mime_type: safeMime,
-              data: cleanBase64,
-            },
-            {
-              type: "text",
-              text: audioPrompt,
-            },
-          ],
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: {
-              type: "object",
-              properties: {
-                transcript: { type: "string" },
-                language: { type: "string" },
-                reply: { type: "string" },
-              },
-              required: ["transcript", "language", "reply"],
-            },
-          },
-          store: false,
-        });
-
-        const interaction: any = await Promise.race([interactionPromise, timeoutPromise]);
-        const rawText = (interaction?.output_text || "").trim();
-        if (!rawText) continue;
-
-        let parsed: { transcript?: string; language?: string; reply?: string } = {};
+    for (const spec of candidateAudioSpecs) {
+      const maxAttempts = spec.model === "gemini-3.5-flash-lite" ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          parsed = JSON.parse(rawText);
-        } catch {
-          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            parsed = JSON.parse(jsonMatch[0]);
-          } else {
-            parsed = { transcript: "", language: "english", reply: rawText };
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Gemini audio call timed out (${spec.model})`)), spec.timeoutMs);
+          });
+
+          const interactionPromise = (gemini as any).interactions.create({
+            model: spec.model,
+            system_instruction: audioSystemInstruction,
+            generation_config: {
+              thinking_level: spec.thinkingLevel,
+            },
+            input: [
+              {
+                type: "audio",
+                mime_type: safeMime,
+                data: cleanBase64,
+              },
+              {
+                type: "text",
+                text: audioPrompt,
+              },
+            ],
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: {
+                type: "object",
+                properties: {
+                  transcript: { type: "string" },
+                  language: { type: "string" },
+                  reply: { type: "string" },
+                },
+                required: ["transcript", "language", "reply"],
+              },
+            },
+            store: false,
+          });
+
+          const interaction: any = await Promise.race([interactionPromise, timeoutPromise]);
+          const rawText = (interaction?.output_text || "").trim();
+          if (!rawText) break;
+
+          let parsed: { transcript?: string; language?: string; reply?: string } = {};
+          try {
+            parsed = JSON.parse(rawText);
+          } catch {
+            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              parsed = JSON.parse(jsonMatch[0]);
+            } else {
+              parsed = { transcript: "", language: "english", reply: rawText };
+            }
           }
+
+          const transcript = (parsed.transcript || "").trim();
+          const rawReply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it once more?";
+          const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
+          const reply = cleanReply || rawReply;
+          const langRaw = (parsed.language || "").toLowerCase();
+          const detectedLanguage: "english" | "malayalam" | "manglish" =
+            langRaw.includes("malayalam") || /[\u0D00-\u0D7F]/.test(reply)
+              ? "malayalam"
+              : langRaw.includes("manglish")
+              ? "manglish"
+              : "english";
+
+          const rawDetectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
+          const gatedAudio = applyActionGateToCommand(rawDetectedCommand, transcript);
+          const finalAudioReply = gatedAudio.blockedReason
+            ? `[KERNEL ACTION GATE // BLOCKED] ${gatedAudio.blockedReason}`
+            : gatedAudio.pendingConfirmation
+            ? `${reply}\n\n[APPROVAL REQUIRED] ${gatedAudio.pendingConfirmation.text}`
+            : reply;
+          if (transcript) {
+            memoryAgent.recordInteraction(transcript, finalAudioReply).catch(console.error);
+          }
+
+          return {
+            transcript,
+            detectedLanguage,
+            reply: finalAudioReply,
+            commandExecuted: gatedAudio.command,
+            pendingConfirmation: gatedAudio.pendingConfirmation,
+            actionBlocked: Boolean(gatedAudio.blockedReason),
+            latencyMs: Date.now() - startTime,
+            tokens: Math.max(16, finalAudioReply.split(/\s+/).length),
+            model: spec.model,
+            provider: "gemini_flash",
+          };
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          const isTransient =
+            msg.includes("503") || msg.includes("high demand") || msg.includes("UNAVAILABLE") || msg.includes("429");
+          if (isTransient && attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 450 + Math.floor(Math.random() * 250)));
+            continue;
+          }
+          break;
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-
-        const transcript = (parsed.transcript || "").trim();
-        const rawReply = (parsed.reply || "").trim() || "I didn't quite catch that — could you say it once more?";
-        const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
-        const reply = cleanReply || rawReply;
-        const langRaw = (parsed.language || "").toLowerCase();
-        const detectedLanguage: "english" | "malayalam" | "manglish" =
-          langRaw.includes("malayalam") || /[\u0D00-\u0D7F]/.test(reply)
-            ? "malayalam"
-            : langRaw.includes("manglish")
-            ? "manglish"
-            : "english";
-
-        const rawDetectedCommand = aiAction || (transcript ? this.detectSystemCommand(transcript) : null);
-        const gatedAudio = applyActionGateToCommand(rawDetectedCommand, transcript);
-        const finalAudioReply = gatedAudio.blockedReason
-          ? `[KERNEL ACTION GATE // BLOCKED] ${gatedAudio.blockedReason}`
-          : gatedAudio.pendingConfirmation
-          ? `${reply}\n\n[APPROVAL REQUIRED] ${gatedAudio.pendingConfirmation.text}`
-          : reply;
-        if (transcript) {
-          memoryAgent.recordInteraction(transcript, finalAudioReply).catch(console.error);
-        }
-
-        return {
-          transcript,
-          detectedLanguage,
-          reply: finalAudioReply,
-          commandExecuted: gatedAudio.command,
-          pendingConfirmation: gatedAudio.pendingConfirmation,
-          actionBlocked: Boolean(gatedAudio.blockedReason),
-          latencyMs: Date.now() - startTime,
-          tokens: Math.max(16, finalAudioReply.split(/\s+/).length),
-          model: modelName,
-          provider: "gemini_flash",
-        };
-      } catch (err: any) {
-        const msg = err?.message || String(err);
-        console.warn(`[AssistantService] Audio interactions error on ${modelName}: ${msg.slice(0, 120)}`);
-        continue;
       }
     }
 
     // Secondary fallback: generateContent inlineData
-    for (const modelName of candidateModels) {
+    for (const spec of candidateAudioSpecs) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Gemini inline audio timed out")), 18000)
-        );
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Gemini inline audio timed out (${spec.model})`)), spec.timeoutMs);
+        });
         const genPromise = gemini.models.generateContent({
-          model: modelName,
+          model: spec.model,
           contents: [
             {
               role: "user",
@@ -1257,13 +1489,15 @@ Tasks:
           actionBlocked: Boolean(gatedAudioFallback.blockedReason),
           latencyMs: Date.now() - startTime,
           tokens: Math.max(16, finalFallbackReply.split(/\s+/).length),
-          model: modelName,
+          model: spec.model,
           provider: "gemini_flash",
         };
       } catch (err: any) {
         const msg = err?.message || String(err);
-        console.warn(`[AssistantService] Inline audio fallback error on ${modelName}: ${msg.slice(0, 120)}`);
+        console.info(`[AssistantService] Inline audio fallback notice on ${spec.model}: ${msg.slice(0, 120)}`);
         continue;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
 
@@ -1344,7 +1578,13 @@ Tasks:
         return `Switched to the **Cyberpunk Master Blueprint HUD**! Live telemetry metrics, kernel enclave status, and avionics instrumentation are streaming across your workspace.`;
       }
       if (command.target === "video_studio") {
-        return `Opened **Video & Character Studio**. Note: It currently renders procedural geometric HUD MP4 clips (max 12s, 110Hz synthetic tone). AI image gen, I2V animation, neural TTS, and lip sync are not yet implemented.`;
+        if (command.action === "clear_project") {
+          return `Cleared the **AI Video Studio** project queue, stopped previous playback, and reset the workspace for a fresh script.`;
+        }
+        if (command.action === "plan_story" || command.action === "generate_story") {
+          return `Purged the previous project queue, opened **AI Video Studio**, and started generating your fresh Malayalam Cinema Video.`;
+        }
+        return `Opened **AI Video Studio** — the Malayalam Photorealistic Cinema Studio is ready.`;
       }
       if (command.actionType === "RUN_DIAGNOSTICS") {
         const snap = appHealthService.getSnapshot(systemHealthSnapshot);

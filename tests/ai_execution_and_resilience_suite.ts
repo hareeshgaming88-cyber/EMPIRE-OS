@@ -88,12 +88,12 @@ async function main() {
     }
   });
 
-  await runTest("AI_ASSISTANT", "Protocol 5: Missing Tool & Error Autodetect (Self-Awareness)", async () => {
+  await runTest("AI_ASSISTANT", "3D Studio CAD Upload recognized as active (no false missing-tool block)", async () => {
     const res = await assistantService.converse({
       message: "Render this 3D model with local file upload in Open 3D Studio",
     });
-    if (!res || !res.reply.includes("Master, I cannot process this 3D render because the required File Upload Tool/Option is not yet implemented in our codebase")) {
-      throw new Error(`Expected Protocol 5 missing tool self-awareness reply, got: ${res?.reply}`);
+    if (!res || !res.reply || res.reply.includes("File Upload Tool/Option is not yet implemented")) {
+      throw new Error(`Expected active 3D Studio CAD upload response, got: ${res?.reply}`);
     }
   });
 

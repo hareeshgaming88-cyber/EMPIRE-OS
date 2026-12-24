@@ -15,6 +15,7 @@ import {
   Radio,
   Eye
 } from "lucide-react";
+import { jarvisNeuralVoice } from "../services/jarvisNeuralVoice";
 
 export type AiFaceState = "idle" | "listening" | "thinking" | "speaking" | "searching" | "face";
 
@@ -32,6 +33,296 @@ export interface MainAiParticleFaceProps {
   onOpenVoice?: () => void;
   onQuickPrompt?: (prompt: string) => void;
 }
+
+export interface HolographicArcReactorProps {
+  mode?: AiFaceState;
+  audioLevel?: number;
+  size?: number;
+  ambient?: boolean;
+  onClick?: () => void;
+}
+
+const ARC_DEGREE_LABELS = [
+  { deg: 0, label: "000°" },
+  { deg: 45, label: "045°" },
+  { deg: 90, label: "090°" },
+  { deg: 135, label: "135°" },
+  { deg: 180, label: "180°" },
+  { deg: 225, label: "225°" },
+  { deg: 270, label: "270°" },
+  { deg: 315, label: "315°" },
+];
+
+export const HolographicArcReactorCore: React.FC<HolographicArcReactorProps> = ({
+  mode = "idle",
+  audioLevel = 0,
+  size = 188,
+  ambient = false,
+  onClick,
+}) => {
+  const [waveTick, setWaveTick] = useState(0);
+  const [liveSpectrum, setLiveSpectrum] = useState<number[]>(() => new Array(40).fill(0));
+  const [liveSpeechLevel, setLiveSpeechLevel] = useState(0);
+
+  useEffect(() => {
+    if (ambient) return;
+    let rafId: number;
+    let last = 0;
+    const step = (now: number) => {
+      const interval = mode === "speaking" ? 28 : 55;
+      if (now - last >= interval) {
+        last = now;
+        if (mode === "speaking") {
+          const { bars, level } = jarvisNeuralVoice.sampleSpectrum(40);
+          setLiveSpectrum(bars);
+          setLiveSpeechLevel(level);
+        } else {
+          setLiveSpeechLevel((prev) => (prev === 0 ? prev : 0));
+        }
+        setWaveTick((prev) => prev + 0.34);
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [ambient, mode]);
+
+  const primaryCyan = "#00F0FF";
+  const electricBlue = "#3B82F6";
+  const stateAccent =
+    mode === "listening"
+      ? "#10B981"
+      : mode === "thinking"
+      ? "#3B82F6"
+      : mode === "speaking"
+      ? "#00F0FF"
+      : mode === "searching"
+      ? "#38BDF8"
+      : "#00F0FF";
+
+  const isReactive =
+    mode === "speaking" || mode === "listening" || mode === "thinking" || mode === "searching";
+  const hasRealAudio = mode === "speaking" && liveSpeechLevel > 0.015;
+  const haloScale =
+    mode === "speaking"
+      ? 1 + (hasRealAudio ? liveSpeechLevel * 0.22 : Math.abs(Math.sin(waveTick)) * 0.05)
+      : isReactive
+      ? 1 + Math.abs(Math.sin(waveTick)) * 0.08
+      : 1;
+
+  return (
+    <div
+      onClick={onClick}
+      style={{ width: size, height: size }}
+      className={`relative flex items-center justify-center select-none ${
+        onClick ? "cursor-pointer" : ""
+      } ${ambient ? "pointer-events-none" : ""}`}
+      title={onClick ? "Tap JARVIS Arc Reactor to speak" : undefined}
+    >
+      {/* Core ambient plasma halo */}
+      <div
+        className="absolute inset-4 rounded-full pointer-events-none transition-transform duration-75"
+        style={{
+          background: `radial-gradient(circle, ${stateAccent}${hasRealAudio ? "4D" : "33"} 0%, rgba(59,130,246,0.14) 45%, transparent 72%)`,
+          transform: `scale(${haloScale})`,
+        }}
+      />
+
+      <svg
+        viewBox="0 0 240 240"
+        className="w-full h-full overflow-visible drop-shadow-[0_0_14px_rgba(0,240,255,0.45)]"
+      >
+        <defs>
+          <radialGradient id="jarvisCoreGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ECFEFF" stopOpacity="0.95" />
+            <stop offset="35%" stopColor="#00F0FF" stopOpacity="0.72" />
+            <stop offset="75%" stopColor="#3B82F6" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#020617" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+
+        {/* Ring 4 (Outermost slow CCW ring with segmented telemetry dashes + degree ticks) */}
+        <g className="arc-spin-4">
+          <circle
+            cx="120"
+            cy="120"
+            r="112"
+            fill="none"
+            stroke={primaryCyan}
+            strokeOpacity="0.28"
+            strokeWidth="1"
+            strokeDasharray="10 6 2 6"
+          />
+          {Array.from({ length: 60 }).map((_, idx) => {
+            const angle = (idx * 6 * Math.PI) / 180;
+            const isMajor = idx % 5 === 0;
+            const r1 = isMajor ? 102 : 106;
+            const r2 = 111;
+            const x1 = 120 + Math.cos(angle) * r1;
+            const y1 = 120 + Math.sin(angle) * r1;
+            const x2 = 120 + Math.cos(angle) * r2;
+            const y2 = 120 + Math.sin(angle) * r2;
+            return (
+              <line
+                key={idx}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={isMajor ? primaryCyan : electricBlue}
+                strokeOpacity={isMajor ? 0.85 : 0.42}
+                strokeWidth={isMajor ? 1.5 : 0.9}
+              />
+            );
+          })}
+        </g>
+
+        {/* Calibrated Static Degree Numbers around perimeter */}
+        {!ambient &&
+          ARC_DEGREE_LABELS.map((item) => {
+            const rad = ((item.deg - 90) * Math.PI) / 180;
+            const x = 120 + Math.cos(rad) * 119;
+            const y = 120 + Math.sin(rad) * 119;
+            return (
+              <text
+                key={item.label}
+                x={x}
+                y={y}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fill="#7DD3FC"
+                fontSize="6.5"
+                fontFamily="JetBrains Mono, monospace"
+                opacity="0.88"
+              >
+                {item.label}
+              </text>
+            );
+          })}
+
+        {/* Ring 3 (Medium CW segmented Arc Reactor cobalt/cyan collar) */}
+        <g className="arc-spin-1">
+          <circle
+            cx="120"
+            cy="120"
+            r="93"
+            fill="none"
+            stroke={electricBlue}
+            strokeOpacity="0.6"
+            strokeWidth="2.4"
+            strokeDasharray="36 14 14 14"
+          />
+          <circle
+            cx="120"
+            cy="120"
+            r="88"
+            fill="none"
+            stroke={primaryCyan}
+            strokeOpacity="0.45"
+            strokeWidth="1"
+            strokeDasharray="4 8"
+          />
+        </g>
+
+        {/* Reactive Radial Audio Wave Ring (40 dynamic wave bars pulsing with speech/thought/mic) */}
+        <g>
+          {Array.from({ length: 40 }).map((_, i) => {
+            const angle = (i * 9 * Math.PI) / 180;
+            const specVal = liveSpectrum[i] || 0;
+            const baseAmp =
+              mode === "speaking"
+                ? 3.5 + (hasRealAudio ? specVal * 22 : Math.abs(Math.sin(waveTick * 1.4 + i * 0.45)) * 4)
+                : mode === "listening"
+                ? 4 +
+                  Math.abs(Math.sin(waveTick * 1.9 + i * 0.5)) *
+                    (8 + Math.min(8, audioLevel / 12))
+                : mode === "thinking"
+                ? 4 + Math.abs(Math.cos(waveTick * 2.1 + i * 0.4)) * 9
+                : 2 + Math.abs(Math.sin(waveTick * 0.6 + i * 0.35)) * 2.5;
+            const innerR = 67;
+            const outerR = innerR + baseAmp;
+            return (
+              <line
+                key={i}
+                x1={120 + Math.cos(angle) * innerR}
+                y1={120 + Math.sin(angle) * innerR}
+                x2={120 + Math.cos(angle) * outerR}
+                y2={120 + Math.sin(angle) * outerR}
+                stroke={stateAccent}
+                strokeOpacity={isReactive ? 0.92 : 0.48}
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            );
+          })}
+        </g>
+
+        {/* Ring 2 (Fast CCW glowing electric blue inner ring) */}
+        <g className="arc-spin-2">
+          <circle
+            cx="120"
+            cy="120"
+            r="61"
+            fill="none"
+            stroke={primaryCyan}
+            strokeOpacity="0.88"
+            strokeWidth="2"
+            strokeDasharray="24 10 8 10"
+          />
+          <circle
+            cx="120"
+            cy="120"
+            r="56"
+            fill="none"
+            stroke={electricBlue}
+            strokeOpacity="0.65"
+            strokeWidth="1.2"
+            strokeDasharray="12 6"
+          />
+        </g>
+
+        {/* Ring 1 (Innermost ultra-fast CW turbine ring) */}
+        <g className="arc-spin-3">
+          <circle
+            cx="120"
+            cy="120"
+            r="43"
+            fill="none"
+            stroke="#BAE6FD"
+            strokeOpacity="0.9"
+            strokeWidth="1.8"
+            strokeDasharray="14 6 4 6"
+          />
+          {[0, 120, 240].map((deg) => {
+            const rad = (deg * Math.PI) / 180;
+            return (
+              <line
+                key={deg}
+                x1={120 + Math.cos(rad) * 28}
+                y1={120 + Math.sin(rad) * 28}
+                x2={120 + Math.cos(rad) * 43}
+                y2={120 + Math.sin(rad) * 43}
+                stroke={primaryCyan}
+                strokeWidth="2"
+              />
+            );
+          })}
+        </g>
+
+        {/* Central glowing Arc Reactor plasma lens */}
+        <circle cx="120" cy="120" r="32" fill="url(#jarvisCoreGlow)" />
+        <polygon
+          points="120,101 136,129 104,129"
+          fill="none"
+          stroke="#ECFEFF"
+          strokeWidth="1.8"
+          strokeOpacity="0.92"
+        />
+        <circle cx="120" cy="120" r="10" fill="#ECFEFF" fillOpacity="0.9" />
+      </svg>
+    </div>
+  );
+};
 
 export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
   initialState = "listening",
@@ -406,18 +697,18 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
         const cosPitch = Math.cos(rot.pitch);
         const sinPitch = Math.sin(rot.pitch);
 
-        // Color target per state
-        let baseR = 99, baseG = 102, baseB = 241; // Idle: Refined Indigo (#6366F1)
+        // Color target per state (Iron Man JARVIS #00F0FF cyan + electric blue palette)
+        let baseR = 0, baseG = 240, baseB = 255; // Idle: Holographic Cyan (#00F0FF)
         if (active === "face") {
-          baseR = 0; baseG = 229; baseB = 255; // Face: Cyber Cyan
+          baseR = 0; baseG = 240; baseB = 255;
         } else if (active === "listening") {
-          baseR = 16; baseG = 185; baseB = 129; // Listening: Emerald Mint (#10B981)
+          baseR = 16; baseG = 235; baseB = 185; // Listening: Electric Cyan-Mint
         } else if (active === "thinking") {
-          baseR = 168; baseG = 85; baseB = 247; // Thinking: Royal Violet (#A855F7)
+          baseR = 59; baseG = 130; baseB = 246; // Thinking: Electric Blue (#3B82F6)
         } else if (active === "speaking") {
-          baseR = 56; baseG = 189; baseB = 248; // Speaking: Luminous Sky Blue (#38BDF8)
+          baseR = 0; baseG = 240; baseB = 255; // Speaking: Bright Arc Cyan (#00F0FF)
         } else if (active === "searching") {
-          baseR = 245; baseG = 158; baseB = 11; // Searching: Radar Amber (#F59E0B)
+          baseR = 56; baseG = 189; baseB = 248; // Searching: Sky Radar Blue
         }
 
         // Select active target coordinates buffer & apply state-specific dynamic physics
@@ -431,6 +722,9 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
         // Update particle targets and physics
         const spring = active === "thinking" || active === "speaking" ? 0.095 : 0.065;
         const damping = 0.87;
+
+        const speakingEnergy =
+          active === "speaking" ? jarvisNeuralVoice.sampleSpectrum(12).level : 0;
 
         for (let i = 0; i < count; i++) {
           const idx = i * 3;
@@ -465,12 +759,14 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
               tx *= radialPush;
               tz *= radialPush;
             } else if (active === "speaking") {
-              // Rhythmic vocal waveform pulse while TTS is speaking
-              const voiceAmp = 8 + Math.abs(Math.sin(time * 0.009)) * 12 + Math.sin(time * 0.021 + i * 0.03) * 4;
+              // Real-time AnalyserNode vocal waveform pulse synced directly to neural audio output
+              const liveAmp = speakingEnergy > 0.01
+                ? 4 + speakingEnergy * 28
+                : 3 + Math.abs(Math.sin(time * 0.006)) * 4;
               const dist = Math.sqrt(tx * tx + tz * tz);
-              const wave = Math.sin(dist * 0.1 - time * 0.012) * voiceAmp;
+              const wave = Math.sin(dist * 0.1 - time * 0.012) * liveAmp;
               ty += wave;
-              const expand = 1.0 + Math.abs(Math.sin(time * 0.008)) * 0.09;
+              const expand = 1.0 + (speakingEnergy > 0.01 ? speakingEnergy * 0.16 : Math.abs(Math.sin(time * 0.005)) * 0.03);
               tx *= expand;
               tz *= expand;
             } else if (active === "thinking") {
@@ -483,11 +779,10 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
               tz = rz;
               ty += Math.sin(thinkingRotation * 2 + i * 0.1) * 4;
             } else if (active === "searching") {
-              // Dynamic radar beam sweep: particles illuminate as scanner sweeps past them (Preserved 100%)
+              // Dynamic radar beam sweep: particles illuminate as scanner sweeps past them
               const angle = Math.atan2(tz, tx);
               const diff = Math.abs(((angle - radarSweepAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
               if (diff < 0.25) {
-                // Scanner highlight ping
                 tx *= 1.05;
                 ty *= 1.05;
                 tz *= 1.05;
@@ -498,7 +793,6 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
             targetY[i] = ty;
             targetZ[i] = tz;
 
-            // Spring acceleration for dynamic active states
             velX[i] = (velX[i] + (targetX[i] - posX[i]) * spring) * damping;
             velY[i] = (velY[i] + (targetY[i] - posY[i]) * spring) * damping;
             velZ[i] = (velZ[i] + (targetZ[i] - posZ[i]) * spring) * damping;
@@ -508,7 +802,6 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
             posZ[i] += velZ[i];
           }
 
-          // Dynamic Color shifts (smoothly recolor all particles in jarvis mode)
           if (variant === "jarvis") {
             colR[i] = colR[i] + (baseR - colR[i]) * 0.12;
             colG[i] = colG[i] + (baseG - colG[i]) * 0.12;
@@ -532,16 +825,16 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
         const fov = Math.min(width, height) * 1.35;
         const cameraDistance = 320;
 
-      // Clear canvas (match #0F172A SaaS surface in jarvis mode)
-      ctx.fillStyle = variant === "jarvis" ? "#0F172A" : "#020617";
+      // Clear canvas (match deep Stark #020617 holographic surface)
+      ctx.fillStyle = "#020617";
       ctx.fillRect(0, 0, width, height);
 
-      // Safe ambient background glow radial gradient matching current state (crash-safe radius)
-      const glowRadius = Math.max(15, Math.min(width, height) * (variant === "jarvis" ? 0.48 : 0.45));
+      // Safe ambient background glow radial gradient matching current state
+      const glowRadius = Math.max(15, Math.min(width, height) * (variant === "jarvis" ? 0.52 : 0.45));
       const glowGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowRadius);
-      glowGrad.addColorStop(0, `rgba(${baseR}, ${baseG}, ${baseB}, ${variant === "jarvis" ? 0.22 : 0.12})`);
-      glowGrad.addColorStop(0.55, `rgba(${baseR}, ${baseG}, ${baseB}, ${variant === "jarvis" ? 0.06 : 0.03})`);
-      glowGrad.addColorStop(1, variant === "jarvis" ? "rgba(15, 23, 42, 0)" : "rgba(2, 6, 23, 0)");
+      glowGrad.addColorStop(0, `rgba(${baseR}, ${baseG}, ${baseB}, ${variant === "jarvis" ? 0.24 : 0.14})`);
+      glowGrad.addColorStop(0.55, `rgba(${baseR}, ${baseG}, ${baseB}, ${variant === "jarvis" ? 0.08 : 0.03})`);
+      glowGrad.addColorStop(1, "rgba(2, 6, 23, 0)");
       ctx.fillStyle = glowGrad;
       ctx.fillRect(0, 0, width, height);
 
@@ -683,59 +976,88 @@ export const MainAiParticleFace: React.FC<MainAiParticleFaceProps> = ({
       currentActive === "listening"
         ? "bg-emerald-400"
         : currentActive === "thinking"
-        ? "bg-purple-400"
+        ? "bg-[#3B82F6]"
         : currentActive === "speaking"
-        ? "bg-sky-400"
+        ? "bg-[#00F0FF]"
         : currentActive === "searching"
-        ? "bg-amber-400"
-        : "bg-[#6366F1]";
+        ? "bg-sky-400"
+        : "bg-[#00F0FF]";
 
     const stateTextColor =
       currentActive === "listening"
         ? "text-emerald-300"
         : currentActive === "thinking"
-        ? "text-purple-300"
+        ? "text-blue-300"
         : currentActive === "speaking"
-        ? "text-sky-300"
+        ? "text-[#00F0FF]"
         : currentActive === "searching"
-        ? "text-amber-300"
-        : "text-slate-300";
+        ? "text-sky-300"
+        : "text-cyan-200";
 
     const resolvedLabel =
       statusLabel ||
       (currentActive === "listening"
-        ? "Listening · Speak in English, മലയാളം, or Manglish"
+        ? "Acoustic Array Active · English, മലയാളം, or Manglish"
         : currentActive === "thinking"
-        ? "Thinking..."
+        ? "Neural Core Processing..."
         : currentActive === "speaking"
-        ? "Speaking..."
+        ? "Synthesizing Voice Output..."
         : currentActive === "searching"
-        ? "Executing command..."
-        : "Jarvis Ready · Tap orb or mic to speak");
+        ? "Dispatching OS Command..."
+        : "Arc Core Ready · Tap reactor or mic to speak");
 
     return (
       <div
         ref={containerRef}
-        className="relative w-full flex flex-col items-center justify-center select-none overflow-hidden"
-        style={{ height }}
+        className="relative w-full flex flex-col items-center justify-center select-none overflow-hidden jarvis-hud-chamfer-sm border border-cyan-500/35 bg-[#020617]/90 shadow-[inset_0_0_24px_rgba(0,240,255,0.08)]"
+        style={{ height: Math.max(216, typeof height === "number" ? height : 216) }}
       >
         <canvas
           ref={canvasRef}
           onClick={onCoreClick}
-          className={`absolute inset-0 w-full h-full object-cover ${
+          className={`absolute inset-0 w-full h-full object-cover opacity-55 ${
             onCoreClick ? "cursor-pointer" : "cursor-default"
           }`}
           title={onCoreClick ? "Click to toggle voice input" : undefined}
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center z-10 px-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1E293B]/85 border border-[#334155] backdrop-blur-sm text-xs font-medium shadow-sm">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${stateDot} ${
-                currentActive === "idle" ? "" : "animate-pulse"
-              }`}
-            />
-            <span className={stateTextColor}>{resolvedLabel}</span>
-          </div>
+
+        {/* Subtle Horizontal HUD Targeting Hairlines */}
+        <div className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 h-[1px] bg-gradient-to-r from-cyan-500/30 via-transparent to-cyan-500/30" />
+        <div className="pointer-events-none absolute top-2.5 left-3 w-3.5 h-3.5 border-t border-l border-[#00F0FF]/70" />
+        <div className="pointer-events-none absolute top-2.5 right-3 w-3.5 h-3.5 border-t border-r border-[#00F0FF]/70" />
+        <div className="pointer-events-none absolute bottom-2.5 left-3 w-3.5 h-3.5 border-b border-l border-[#00F0FF]/70" />
+        <div className="pointer-events-none absolute bottom-2.5 right-3 w-3.5 h-3.5 border-b border-r border-[#00F0FF]/70" />
+
+        {/* Left & Right Minimal Telemetry Readouts */}
+        <div className="hidden sm:flex flex-col gap-1 pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 font-mono-tech text-[10px] text-cyan-300/80">
+          <span>ARC REACTOR</span>
+          <span className="text-[#00F0FF]">
+            {currentActive === "idle" ? "STANDBY" : currentActive.toUpperCase()}
+          </span>
+        </div>
+        <div className="hidden sm:flex flex-col items-end gap-1 pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 font-mono-tech text-[10px] text-cyan-300/80">
+          <span>MATRIX FPS</span>
+          <span className="text-[#00F0FF] tabular-nums">{currentFps} Hz</span>
+        </div>
+
+        {/* 4-Ring Holographic Arc Reactor Centerpiece */}
+        <div className="relative z-10 -mt-3">
+          <HolographicArcReactorCore
+            mode={currentActive}
+            audioLevel={audioLevel}
+            size={168}
+            onClick={onCoreClick}
+          />
+        </div>
+
+        {/* Clean Unboxed Status Caption */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-2 flex items-center justify-center gap-2 z-10 px-4 text-[11px] font-medium">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${stateDot} ${
+              currentActive === "idle" ? "" : "animate-pulse"
+            }`}
+          />
+          <span className={`${stateTextColor} tracking-wide truncate`}>{resolvedLabel}</span>
         </div>
       </div>
     );

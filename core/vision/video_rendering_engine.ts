@@ -13,7 +13,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { spawn, spawnSync, ChildProcess } from "child_process";
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import {
   IVideoGenerationEngine,
   SubmitVideoJobParams,
@@ -22,8 +22,47 @@ import {
 } from "./video_engine_interface";
 import { persistentDatabase, DatabaseRecord } from "../persistence/database";
 import { eventBusService, LogLevel } from "../../server/event_bus_service";
+import { exportAssSubtitles } from "./malayalam_story_planner";
+import {
+  VideoExportRecord,
+  VideoPipelineJobRecord,
+  VideoProjectRecord,
+  VideoSceneRecord,
+  videoStudioStore,
+} from "./video_studio_store";
 
 interface PersistedVideoJobRecord extends DatabaseRecord, Omit<VideoGenerationJob, "updatedAt"> {}
+
+export interface ProjectExportOptions {
+  subtitlesEnabled?: boolean;
+  bgmAssetId?: string | null;
+  bgmVolume?: number;
+  aspectRatio?: "16:9" | "9:16" | "1:1";
+  fps?: 30 | 60;
+  waitForCompletion?: boolean;
+}
+
+export interface ProjectExportResult {
+  job: VideoPipelineJobRecord;
+  exportRecord: VideoExportRecord | null;
+}
+
+function escapeFfmpegFilterPath(filePath: string): string {
+  return filePath
+    .replace(/\\/g, "\\\\")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .replace(/,/g, "\\,");
+}
+
+function parseHexToRgb(hex: string | undefined, fallback: [number, number, number]): [number, number, number] {
+  if (!hex) return fallback;
+  const m = hex.replace("#", "").match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return fallback;
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
 
 // Compact 5x7 uppercase bitmap font for clean, zero-dependency HUD typography inside rendered frames
 const FONT_5X7: Record<string, string[]> = {
@@ -88,6 +127,8 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
   private activeProcesses: Map<string, ChildProcess> = new Map();
   private jobPromises: Map<string, Promise<VideoGenerationJob>> = new Map();
   private ffmpegAvailable: boolean = false;
+  private libassAvailable: boolean = false;
+  private malayalamFontAvailable: boolean = false;
   private aiClient: GoogleGenAI | null = null;
 
   private constructor() {
@@ -96,6 +137,8 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
       fs.mkdirSync(this.outputDir, { recursive: true });
     }
     this.ffmpegAvailable = this.checkFfmpeg();
+    this.libassAvailable = this.checkLibass();
+    this.malayalamFontAvailable = this.checkMalayalamFont();
     this.hydrateFromStorage();
   }
 
@@ -110,6 +153,29 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
     try {
       const res = spawnSync("ffmpeg", ["-version"], { stdio: "ignore", timeout: 3000 });
       return res.status === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private checkLibass(): boolean {
+    try {
+      const res = spawnSync("ffmpeg", ["-filters"], { encoding: "utf-8", timeout: 3000 });
+      return res.status === 0 && /\bass\b/.test(res.stdout || "");
+    } catch {
+      return false;
+    }
+  }
+
+  private checkMalayalamFont(): boolean {
+    try {
+      const knownPaths = [
+        "/usr/share/fonts/truetype/noto/NotoSansMalayalam-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansMalayalam-Bold.ttf",
+      ];
+      if (knownPaths.some((p) => fs.existsSync(p))) return true;
+      const res = spawnSync("fc-list", [":lang=ml"], { encoding: "utf-8", timeout: 3000 });
+      return res.status === 0 && (res.stdout || "").toLowerCase().includes("malayalam");
     } catch {
       return false;
     }
@@ -183,13 +249,19 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
 
   public getPipelineStatus() {
     const all = this.listJobs();
+    const exportsList = videoStudioStore.listExports(50);
     return {
       online: this.ffmpegAvailable,
       ffmpegAvailable: this.ffmpegAvailable,
+      libassAvailable: this.libassAvailable,
+      malayalamFontAvailable: this.malayalamFontAvailable,
+      malayalamFont: this.malayalamFontAvailable ? "Noto Sans Malayalam" : null,
       aiDirectorAvailable: Boolean(this.getGeminiClient()),
-      engine: "FFmpeg libx264 + Gemini 4 Hydrogen Scene Director",
+      maxDurationSec: 30,
+      engine: "FFmpeg libx264 + libass (Noto Sans Malayalam) + Gemini 3.5 Flash-Lite",
       outputDir: this.outputDir,
       totalJobs: all.length,
+      totalExports: exportsList.length,
       activeJobs: all.filter((j) => j.status === "QUEUED" || j.status === "PROCESSING").length,
       completedJobs: all.filter((j) => j.status === "COMPLETED").length,
     };
@@ -203,7 +275,7 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
 
     const aspectRatio: "16:9" | "9:16" | "1:1" =
       params.aspectRatio === "9:16" || params.aspectRatio === "1:1" ? params.aspectRatio : "16:9";
-    const durationSeconds = Math.max(2, Math.min(12, Math.round(params.durationSeconds || 4)));
+    const durationSeconds = Math.max(2, Math.min(30, Math.round(params.durationSeconds || 4)));
     const fps: 30 | 60 = params.fps === 60 ? 60 : 30;
     const { width, height } = getDimensions(aspectRatio);
 
@@ -311,50 +383,52 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
     }
 
     try {
+      let timer: NodeJS.Timeout | undefined;
       const response = await Promise.race([
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: `Create a compact cinematic 3-beat storyboard JSON for a ${durationSeconds}s video clip.\nPrompt: "${prompt}"${characterName ? `\nCharacter: ${characterName}` : ""}`,
-          config: {
-            systemInstruction:
-              "Return clean JSON matching the schema. Keep titles and captions short (max 28 ASCII characters) for crisp HUD video overlay.",
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
+        ai.interactions.create({
+          model: "gemini-3.5-flash-lite",
+          input: `Create a compact cinematic 3-beat storyboard JSON for a ${durationSeconds}s video clip.\nPrompt: "${prompt}"${characterName ? `\nCharacter: ${characterName}` : ""}`,
+          system_instruction:
+            "Return clean JSON matching the schema. Keep titles and captions short (max 28 ASCII characters) for crisp HUD video overlay.",
+          store: false,
+          generation_config: {
+            thinking_level: "minimal",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
               properties: {
-                title: { type: Type.STRING },
-                subtitle: { type: Type.STRING },
-                hudBadge: { type: Type.STRING },
-                motionStyle: { type: Type.STRING, enum: ["ORBITAL", "WARP", "RADAR", "CINEMATIC_PAN"] },
-                primaryHex: { type: Type.STRING },
-                secondaryHex: { type: Type.STRING },
-                accentHex: { type: Type.STRING },
+                title: { type: "string" },
+                subtitle: { type: "string" },
+                hudBadge: { type: "string" },
+                motionStyle: { type: "string", enum: ["ORBITAL", "WARP", "RADAR", "CINEMATIC_PAN"] },
+                primaryHex: { type: "string" },
+                secondaryHex: { type: "string" },
+                accentHex: { type: "string" },
                 beats: {
-                  type: Type.ARRAY,
+                  type: "array",
                   items: {
-                    type: Type.OBJECT,
+                    type: "object",
                     properties: {
-                      caption: { type: Type.STRING },
-                      visualFocus: { type: Type.STRING },
-                      cameraMotion: { type: Type.STRING },
+                      caption: { type: "string" },
+                      visualFocus: { type: "string" },
+                      cameraMotion: { type: "string" },
                     },
                   },
                 },
               },
             },
           },
+        } as any),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Storyboard timeout")), 8000);
         }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Storyboard timeout")), 5000)),
       ]);
+      if (timer) clearTimeout(timer);
 
-      const parsed = JSON.parse((response.text || "{}").trim());
-      const parseHex = (hex: unknown, def: [number, number, number]): [number, number, number] => {
-        if (typeof hex !== "string") return def;
-        const m = hex.replace("#", "").match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-        if (!m) return def;
-        return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-      };
-
+      const parsed = JSON.parse(((response as any)?.output_text || "{}").trim());
       const beatsRaw = Array.isArray(parsed.beats) && parsed.beats.length > 0 ? parsed.beats.slice(0, 3) : fallback.beats;
       const beatSpan = durationSeconds / beatsRaw.length;
 
@@ -362,9 +436,9 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
         title: String(parsed.title || fallback.title).slice(0, 32),
         subtitle: String(parsed.subtitle || fallback.subtitle).slice(0, 44),
         hudBadge: String(parsed.hudBadge || fallback.hudBadge).slice(0, 20),
-        primaryRgb: parseHex(parsed.primaryHex, fallback.primaryRgb),
-        secondaryRgb: parseHex(parsed.secondaryHex, fallback.secondaryRgb),
-        accentRgb: parseHex(parsed.accentHex, fallback.accentRgb),
+        primaryRgb: parseHexToRgb(parsed.primaryHex, fallback.primaryRgb),
+        secondaryRgb: parseHexToRgb(parsed.secondaryHex, fallback.secondaryRgb),
+        accentRgb: parseHexToRgb(parsed.accentHex, fallback.accentRgb),
         motionStyle:
           parsed.motionStyle === "WARP" ||
           parsed.motionStyle === "RADAR" ||
@@ -378,7 +452,7 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
           visualFocus: String(b.visualFocus || "Kinetic HUD motion"),
           cameraMotion: String(b.cameraMotion || "Smooth push-in"),
         })),
-        directorModel: "gemini-4-hydrogen",
+        directorModel: "gemini-3.5-flash-lite",
       };
     } catch {
       return fallback;
@@ -864,6 +938,573 @@ export class VideoRenderingEngine implements IVideoGenerationEngine {
       this.persistJob(job);
     }
     return true;
+  }
+
+  // --- PHASE 1: MULTI-SCENE CONCAT + LIBASS MALAYALAM SUBTITLES + BGM MIX ---
+  public async renderProjectExport(
+    projectId: string,
+    options: ProjectExportOptions = {}
+  ): Promise<ProjectExportResult> {
+    const project = videoStudioStore.getProject(projectId);
+    if (!project) {
+      throw new Error(`Video project "${projectId}" not found.`);
+    }
+    const scenes = (project.scenes || []).slice().sort((a, b) => a.sceneIndex - b.sceneIndex);
+    if (scenes.length === 0) {
+      throw new Error("Project has no scenes yet. Generate a story plan first.");
+    }
+
+    const job = videoStudioStore.createPipelineJob({
+      projectId,
+      jobType: "project_export",
+      status: "QUEUED",
+      progressPercent: 2,
+      currentStep: "Queued multi-scene MP4 export",
+      params: { options },
+    });
+
+    const promise = this.runProjectExportPipeline(job.id, project, scenes, options);
+    if (options.waitForCompletion === false) {
+      promise.catch(() => {});
+      return { job, exportRecord: null };
+    }
+    return await promise;
+  }
+
+  private async runProjectExportPipeline(
+    jobId: string,
+    project: VideoProjectRecord,
+    rawScenes: VideoSceneRecord[],
+    options: ProjectExportOptions
+  ): Promise<ProjectExportResult> {
+    const tmpDir = path.join(this.outputDir, `tmp_${jobId}`);
+    try {
+      if (!this.ffmpegAvailable) {
+        throw new Error("FFmpeg binary is not available on this host.");
+      }
+
+      fs.mkdirSync(tmpDir, { recursive: true });
+      videoStudioStore.updatePipelineJob(jobId, {
+        status: "PROCESSING",
+        progressPercent: 8,
+        currentStep: "Preparing scenes & character assets",
+      });
+
+      const aspectRatio = options.aspectRatio || project.aspectRatio || "16:9";
+      const fps: 30 | 60 = options.fps === 60 || project.fps === 60 ? 60 : 30;
+      const { width, height } = getDimensions(aspectRatio);
+      const subtitlesEnabled = options.subtitlesEnabled !== undefined ? options.subtitlesEnabled : project.subtitlesEnabled;
+      const bgmAssetId = options.bgmAssetId !== undefined ? options.bgmAssetId : project.bgmAssetId;
+      const bgmVolume = Math.max(
+        0,
+        Math.min(1, Number.isFinite(options.bgmVolume) ? Number(options.bgmVolume) : project.bgmVolume ?? 0.35)
+      );
+
+      // Clamp total export duration to 30s
+      let remaining = 30;
+      const scenes: VideoSceneRecord[] = [];
+      for (const s of rawScenes) {
+        if (remaining <= 0.5) break;
+        const clamped = Math.max(1.5, Math.min(remaining, Number(s.durationSec) || 5));
+        scenes.push({ ...s, durationSec: Math.round(clamped * 10) / 10 });
+        remaining -= clamped;
+      }
+      const totalDurationSec = Math.round(scenes.reduce((acc, s) => acc + s.durationSec, 0) * 10) / 10;
+
+      const characters = videoStudioStore.listCharacters(project.id);
+      const charMap = new Map(characters.map((c) => [c.id, c]));
+
+      // Step 1: Render each scene clip to an individual MP4 segment
+      const segmentPaths: string[] = [];
+      for (let i = 0; i < scenes.length; i++) {
+        const scene = scenes[i];
+        const segPath = path.join(tmpDir, `scene_${String(i + 1).padStart(2, "0")}.mp4`);
+        const refImagePath = this.resolveSceneReferenceImagePath(scene, charMap);
+
+        videoStudioStore.updatePipelineJob(jobId, {
+          progressPercent: 12 + Math.round((i / scenes.length) * 50),
+          currentStep: refImagePath
+            ? `Animating Scene ${i + 1}/${scenes.length} with reference image`
+            : `Rendering Scene ${i + 1}/${scenes.length} (${scene.cameraMotion})`,
+        });
+
+        if (refImagePath) {
+          await this.renderReferenceImageScene(refImagePath, segPath, width, height, fps, scene.durationSec, i);
+        } else {
+          await this.renderProceduralSceneClip(scene, segPath, width, height, fps);
+        }
+        segmentPaths.push(segPath);
+      }
+
+      // Step 2: Write concat demuxer list & concatenate scenes
+      videoStudioStore.updatePipelineJob(jobId, {
+        progressPercent: 68,
+        currentStep: `Concatenating ${segmentPaths.length} scenes`,
+      });
+      const concatListPath = path.join(tmpDir, "concat.txt");
+      const concatContent = segmentPaths
+        .map((p) => `file '${p.replace(/'/g, "'\\''")}'`)
+        .join("\n");
+      fs.writeFileSync(concatListPath, concatContent + "\n", "utf-8");
+
+      const concatRawPath = path.join(tmpDir, "concat_raw.mp4");
+      await this.runFfmpegCommand([
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        concatListPath,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        concatRawPath,
+      ]);
+
+      // Step 3: Build UTF-8 ASS subtitles with Noto Sans Malayalam
+      let assPath: string | null = null;
+      let subtitleAssetId: string | null = null;
+      if (subtitlesEnabled) {
+        const assContent = exportAssSubtitles(scenes, {
+          width,
+          height,
+          language: project.language,
+          fontName: "Noto Sans Malayalam",
+        });
+        const assFileName = `${jobId}.ass`;
+        assPath = path.join(this.outputDir, assFileName);
+        fs.writeFileSync(assPath, assContent, "utf-8");
+        const assAsset = videoStudioStore.registerAsset({
+          projectId: project.id,
+          assetType: "subtitle_ass",
+          fileName: assFileName,
+          storagePath: assPath,
+          mimeType: "text/x-ssa",
+          sizeBytes: Buffer.byteLength(assContent, "utf-8"),
+          url: `/api/video/files/${assFileName}`,
+          metadata: { font: "Noto Sans Malayalam", language: project.language },
+        });
+        subtitleAssetId = assAsset.id;
+      }
+
+      // Step 4: Final mux — burn libass Malayalam subtitles + mix BGM audio
+      videoStudioStore.updatePipelineJob(jobId, {
+        progressPercent: 82,
+        currentStep: subtitlesEnabled
+          ? "Burning Malayalam subtitles (libass) & mixing BGM"
+          : "Mixing BGM audio & finalizing MP4",
+      });
+
+      const finalFileName = `${jobId}.mp4`;
+      const thumbFileName = `${jobId}.jpg`;
+      const finalPath = path.join(this.outputDir, finalFileName);
+      const thumbPath = path.join(this.outputDir, thumbFileName);
+
+      const bgmAsset = bgmAssetId ? videoStudioStore.getAsset(bgmAssetId) : null;
+      const useUploadedBgm = Boolean(bgmAsset && bgmAsset.storagePath && fs.existsSync(bgmAsset.storagePath));
+      const fadeOutStart = Math.max(0, totalDurationSec - 1.2).toFixed(2);
+
+      const muxArgs: string[] = ["-y", "-i", concatRawPath];
+
+      if (useUploadedBgm && bgmAsset) {
+        muxArgs.push("-stream_loop", "-1", "-i", bgmAsset.storagePath);
+      } else {
+        // Warm low-volume harmonic ambient chord bed (A2 + E3 + A3)
+        muxArgs.push(
+          "-f",
+          "lavfi",
+          "-i",
+          `sine=frequency=110:sample_rate=44100:duration=${totalDurationSec}`
+        );
+        muxArgs.push(
+          "-f",
+          "lavfi",
+          "-i",
+          `sine=frequency=164.81:sample_rate=44100:duration=${totalDurationSec}`
+        );
+        muxArgs.push(
+          "-f",
+          "lavfi",
+          "-i",
+          `sine=frequency=220:sample_rate=44100:duration=${totalDurationSec}`
+        );
+      }
+
+      const filterParts: string[] = [];
+      let videoMap = "0:v:0";
+      if (assPath && this.libassAvailable) {
+        filterParts.push(`[0:v]ass=${escapeFfmpegFilterPath(assPath)}[vout]`);
+        videoMap = "[vout]";
+      }
+
+      let audioMap = "1:a:0";
+      if (useUploadedBgm) {
+        filterParts.push(
+          `[1:a]atrim=0:${totalDurationSec.toFixed(2)},asetpts=PTS-STARTPTS,volume=${bgmVolume.toFixed(2)},afade=t=in:st=0:d=0.6,afade=t=out:st=${fadeOutStart}:d=1.2[aout]`
+        );
+        audioMap = "[aout]";
+      } else {
+        const bedVol = Math.max(0.02, Math.min(0.18, bgmVolume * 0.22)).toFixed(3);
+        filterParts.push(
+          `[1:a][2:a][3:a]amix=inputs=3:duration=shortest:normalize=0,lowpass=f=680,volume=${bedVol},afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart}:d=1.2[aout]`
+        );
+        audioMap = "[aout]";
+      }
+
+      if (filterParts.length > 0) {
+        muxArgs.push("-filter_complex", filterParts.join(";"));
+      }
+      muxArgs.push(
+        "-map",
+        videoMap,
+        "-map",
+        audioMap,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-t",
+        totalDurationSec.toFixed(2),
+        "-movflags",
+        "+faststart",
+        finalPath
+      );
+
+      await this.runFfmpegCommand(muxArgs);
+
+      // Step 5: Generate poster thumbnail
+      spawnSync(
+        "ffmpeg",
+        ["-y", "-ss", Math.min(1.0, totalDurationSec * 0.35).toFixed(2), "-i", finalPath, "-frames:v", "1", "-q:v", "3", thumbPath],
+        { stdio: "ignore", timeout: 5000 }
+      );
+
+      const stat = fs.statSync(finalPath);
+      const mp4Asset = videoStudioStore.registerAsset({
+        projectId: project.id,
+        assetType: "final_mp4",
+        fileName: finalFileName,
+        storagePath: finalPath,
+        mimeType: "video/mp4",
+        sizeBytes: stat.size,
+        url: `/api/video/files/${finalFileName}`,
+        metadata: {
+          resolution: `${width}x${height}`,
+          fps,
+          durationSec: totalDurationSec,
+          subtitleAssetId,
+          bgmMode: useUploadedBgm ? "uploaded_track" : "ambient_synth_chord",
+        },
+      });
+
+      let thumbUrl: string | null = null;
+      if (fs.existsSync(thumbPath)) {
+        const thumbStat = fs.statSync(thumbPath);
+        const thumbAsset = videoStudioStore.registerAsset({
+          projectId: project.id,
+          assetType: "thumbnail",
+          fileName: thumbFileName,
+          storagePath: thumbPath,
+          mimeType: "image/jpeg",
+          sizeBytes: thumbStat.size,
+          url: `/api/video/files/${thumbFileName}`,
+        });
+        thumbUrl = thumbAsset.url;
+      }
+
+      const exportRecord = videoStudioStore.recordExport({
+        projectId: project.id,
+        jobId,
+        fileName: finalFileName,
+        url: mp4Asset.url,
+        thumbnailUrl: thumbUrl,
+        durationSec: totalDurationSec,
+        resolution: `${width}x${height}`,
+        fps,
+        fileSizeBytes: stat.size,
+        subtitleFormat: subtitlesEnabled && this.libassAvailable ? "ass_libass_malayalam" : "none",
+        bgmMixed: true,
+      });
+
+      videoStudioStore.updateProject(project.id, { status: "EXPORTED" });
+      const finishedJob = videoStudioStore.updatePipelineJob(jobId, {
+        status: "COMPLETED",
+        progressPercent: 100,
+        currentStep: `Exported ${totalDurationSec}s MP4 (${scenes.length} scenes)`,
+        outputAssetId: mp4Asset.id,
+        outputUrl: mp4Asset.url,
+        completedAt: Date.now(),
+      })!;
+
+      eventBusService.emitLog(
+        "VIDEO_PIPELINE",
+        `Exported multi-scene MP4 [${jobId}] (${scenes.length} scenes, ${totalDurationSec}s, ${Math.round(stat.size / 1024)} KB) -> ${mp4Asset.url}`,
+        LogLevel.INFO
+      );
+
+      return { job: finishedJob, exportRecord };
+    } catch (err: any) {
+      const errorMsg = err?.message || String(err);
+      const failedJob = videoStudioStore.updatePipelineJob(jobId, {
+        status: "FAILED",
+        currentStep: "Export failed",
+        error: errorMsg,
+        completedAt: Date.now(),
+      })!;
+      eventBusService.emitLog("VIDEO_PIPELINE", `Project export failed [${jobId}]: ${errorMsg}`, LogLevel.WARN);
+      return { job: failedJob, exportRecord: null };
+    } finally {
+      try {
+        if (fs.existsSync(tmpDir)) {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      } catch {
+        // ignore temp cleanup failure
+      }
+    }
+  }
+
+  private resolveSceneReferenceImagePath(
+    scene: VideoSceneRecord,
+    charMap: Map<string, { referenceImageAssetId: string | null }>
+  ): string | null {
+    for (const cid of scene.characterIds || []) {
+      const ch = charMap.get(cid);
+      if (ch?.referenceImageAssetId) {
+        const asset = videoStudioStore.getAsset(ch.referenceImageAssetId);
+        if (asset?.storagePath && fs.existsSync(asset.storagePath)) {
+          return asset.storagePath;
+        }
+      }
+    }
+    return null;
+  }
+
+  private renderReferenceImageScene(
+    imagePath: string,
+    outputPath: string,
+    width: number,
+    height: number,
+    fps: number,
+    durationSec: number,
+    sceneIdx: number
+  ): Promise<void> {
+    const frames = Math.max(15, Math.round(durationSec * fps));
+    const zoomExpr =
+      sceneIdx % 2 === 0
+        ? `min(zoom+0.0012,1.16)`
+        : `if(lte(zoom,1.0),1.14,max(1.0,zoom-0.0010))`;
+    const filter = [
+      `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase`,
+      `crop=${width * 2}:${height * 2}`,
+      `zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${width}x${height}:fps=${fps}`,
+      `drawbox=x=0:y=${Math.round(height * 0.72)}:w=${width}:h=${Math.round(height * 0.28)}:color=black@0.42:t=fill`,
+      `fade=t=in:st=0:d=0.35`,
+      `fade=t=out:st=${Math.max(0, durationSec - 0.35).toFixed(2)}:d=0.35`,
+      `format=yuv420p`,
+    ].join(",");
+
+    return this.runFfmpegCommand([
+      "-y",
+      "-loop",
+      "1",
+      "-i",
+      imagePath,
+      "-vf",
+      filter,
+      "-t",
+      durationSec.toFixed(2),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "22",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      outputPath,
+    ]);
+  }
+
+  private renderProceduralSceneClip(
+    scene: VideoSceneRecord,
+    outputPath: string,
+    width: number,
+    height: number,
+    fps: number
+  ): Promise<void> {
+    const durationSec = Math.max(1.5, scene.durationSec || 4);
+    const totalFrames = Math.max(15, Math.round(durationSec * fps));
+    const primaryRgb = parseHexToRgb(scene.moodColorHex, [6, 182, 212]);
+    const secondaryRgb: [number, number, number] = [
+      Math.max(8, Math.round(primaryRgb[0] * 0.22)),
+      Math.max(12, Math.round(primaryRgb[1] * 0.22)),
+      Math.max(24, Math.round(primaryRgb[2] * 0.28)),
+    ];
+    const accentRgb: [number, number, number] = [
+      Math.min(255, primaryRgb[0] + 65),
+      Math.min(255, primaryRgb[1] + 55),
+      Math.min(255, primaryRgb[2] + 45),
+    ];
+
+    const sb: VideoStoryboardPlan = {
+      title: scene.title,
+      subtitle: "",
+      hudBadge: "",
+      primaryRgb,
+      secondaryRgb,
+      accentRgb,
+      motionStyle:
+        scene.cameraMotion === "WARP" || scene.cameraMotion === "RADAR" || scene.cameraMotion === "CINEMATIC_PAN"
+          ? scene.cameraMotion
+          : "ORBITAL",
+      beats: [],
+      directorModel: "scene-renderer",
+    };
+
+    return new Promise((resolve, reject) => {
+      const ffmpegArgs = [
+        "-y",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        `${width}x${height}`,
+        "-r",
+        String(fps),
+        "-i",
+        "pipe:0",
+        "-vf",
+        `fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0, durationSec - 0.25).toFixed(2)}:d=0.25`,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        outputPath,
+      ];
+
+      const child = spawn("ffmpeg", ffmpegArgs, { stdio: ["pipe", "ignore", "pipe"] });
+      let stderrTail = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString()).slice(-1200);
+      });
+      child.on("error", (err) => reject(err));
+      child.on("close", (code) => {
+        if (code !== 0) reject(new Error(`Scene render failed (exit ${code}): ${stderrTail}`));
+        else resolve();
+      });
+
+      const buf = Buffer.alloc(width * height * 3);
+      let frameIdx = 0;
+      const writeNext = () => {
+        let canContinue = true;
+        while (frameIdx < totalFrames && canContinue) {
+          this.drawCleanSceneFrame(buf, width, height, frameIdx, totalFrames, sb);
+          canContinue = child.stdin.write(buf);
+          frameIdx++;
+        }
+        if (frameIdx < totalFrames) {
+          child.stdin.once("drain", writeNext);
+        } else {
+          child.stdin.end();
+        }
+      };
+      child.stdin.on("error", () => {});
+      writeNext();
+    });
+  }
+
+  private drawCleanSceneFrame(
+    buf: Buffer,
+    w: number,
+    h: number,
+    frameIdx: number,
+    totalFrames: number,
+    sb: VideoStoryboardPlan
+  ): void {
+    const t = totalFrames > 1 ? frameIdx / (totalFrames - 1) : 0;
+    const phase = t * Math.PI * 2;
+    const [pr, pg, pb] = sb.primaryRgb;
+    const [sr, sg, sbBlue] = sb.secondaryRgb;
+    const [ar, ag, ab] = sb.accentRgb;
+
+    const cx = w * 0.5 + Math.sin(phase) * (w * 0.05);
+    const cy = h * 0.44 + Math.cos(phase * 1.5) * (h * 0.03);
+    const horizonY = Math.floor(h * 0.60);
+
+    for (let y = 0; y < h; y++) {
+      const yn = y / h;
+      const horizonGlow = Math.exp(-Math.abs(y - horizonY) / (h * 0.11)) * 0.5;
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 3;
+        let r = 7 + sr * (0.45 + yn * 0.65) + pr * horizonGlow;
+        let g = 10 + sg * (0.45 + yn * 0.65) + pg * horizonGlow;
+        let b = 18 + sbBlue * (0.5 + yn * 0.65) + pb * horizonGlow;
+
+        if (y > horizonY) {
+          const depth = (y - horizonY) / (h - horizonY);
+          const worldX = ((x - w * 0.5) / (0.18 + depth * 0.9)) * 0.03;
+          const worldZ = 1.0 / (0.05 + depth) + t * (sb.motionStyle === "WARP" ? 7.0 : 4.0);
+          if (Math.abs(worldX - Math.round(worldX)) < 0.03 || Math.abs(worldZ - Math.round(worldZ)) < 0.08) {
+            const intensity = (0.18 + 0.45 * depth);
+            r += pr * intensity * 0.45;
+            g += pg * intensity * 0.45;
+            b += pb * intensity * 0.45;
+          }
+        }
+        buf[idx] = clampByte(r);
+        buf[idx + 1] = clampByte(g);
+        buf[idx + 2] = clampByte(b);
+      }
+    }
+
+    const baseRadius = Math.min(w, h) * (0.17 + 0.02 * Math.sin(phase * 2));
+    this.drawCircleRing(buf, w, h, cx, cy, baseRadius, 2.2, pr, pg, pb, 0.88);
+    this.drawCircleRing(buf, w, h, cx, cy, baseRadius * 1.32, 1.4, ar, ag, ab, 0.55);
+    this.drawFilledDisc(buf, w, h, cx, cy, baseRadius * 0.34, pr, pg, pb, 0.24);
+    this.drawFilledDisc(buf, w, h, cx, cy, baseRadius * 0.14, 255, 255, 255, 0.72);
+
+    // Subtle dark lower gradient band for crisp libass Malayalam subtitle legibility
+    this.fillRect(buf, w, h, 0, Math.round(h * 0.72), w, Math.round(h * 0.28), 4, 8, 16, 0.52);
+  }
+
+  private runFfmpegCommand(args: string[]): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const child = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+      let stderrTail = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString()).slice(-1800);
+      });
+      child.on("error", (err) => reject(new Error(`Failed to run ffmpeg: ${err.message}`)));
+      child.on("close", (code) => {
+        if (code !== 0) reject(new Error(`FFmpeg failed (code ${code}): ${stderrTail}`));
+        else resolve();
+      });
+    });
   }
 }
 

@@ -5,6 +5,7 @@ import {
   Palette,
   TrendingUp,
   Film,
+  Clapperboard,
   Gamepad2,
   ShieldCheck,
   Sparkles,
@@ -19,6 +20,7 @@ export type WorkspaceKey =
   | "design_helper"
   | "trading_assistant"
   | "video_tools"
+  | "video_studio"
   | "game_brain";
 
 export interface WorkspaceNavItem {
@@ -64,6 +66,13 @@ export const WORKSPACE_ITEMS: WorkspaceNavItem[] = [
     shortLabel: "Video",
     subtitle: "Trim, SRT & scripts",
     icon: Film,
+  },
+  {
+    key: "video_studio",
+    label: "AI Video Studio",
+    shortLabel: "AI Studio",
+    subtitle: "Malayalam stories & MP4",
+    icon: Clapperboard,
   },
   {
     key: "game_brain",

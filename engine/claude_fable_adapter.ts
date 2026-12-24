@@ -213,28 +213,32 @@ AVAILABLE CAPABILITIES: ${JSON.stringify(request.availableCapabilities || [])}
 ${systemPrompt}
 Respond in valid JSON only.`;
 
-        const models = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+        const models = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"];
         for (const model of models) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(`Gemini reasoning timed out after 6s for ${model}`)), 6000)
-            );
-
-            const config: Record<string, any> = {
-              responseMimeType: "application/json",
-            };
-            if (model === "gemini-3.5-flash-lite") {
-              config.temperature = request.temperature ?? 0.2;
-            }
-
-            const generatePromise = ai.models.generateContent({
-              model,
-              contents: promptText,
-              config,
+            const timeoutMs = model === "gemini-4-hydrogen" ? 26000 : 18000;
+            const timeoutPromise = new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error(`Gemini reasoning timed out after ${timeoutMs / 1000}s for ${model}`)), timeoutMs);
             });
 
-            const resp = await Promise.race([generatePromise, timeoutPromise]);
-            const textContent = resp.text || "{}";
+            const generationConfig: Record<string, any> = {
+              thinking_level: model === "gemini-4-hydrogen" ? "low" : "minimal",
+            };
+            if (model === "gemini-3.5-flash-lite" && request.temperature !== undefined) {
+              generationConfig.temperature = request.temperature;
+            }
+
+            const interactionPromise = ai.interactions.create({
+              model,
+              input: promptText,
+              generation_config: generationConfig,
+              response_format: { type: "text", mime_type: "application/json" },
+              store: false,
+            });
+
+            const resp = await Promise.race([interactionPromise, timeoutPromise]);
+            const textContent = resp?.output_text || "{}";
             const jsonMatch = textContent.match(/\{[\s\S]*\}/);
             const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(textContent);
 

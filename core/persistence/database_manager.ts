@@ -78,13 +78,20 @@ export class DatabaseManager {
   }
 
   private configurePragmas(config?: DatabaseManagerConfig): void {
-    const busyTimeout = config?.busyTimeoutMs || 5000;
+    const busyTimeout = config?.busyTimeoutMs || 10000;
     const checkpointPages = config?.walAutocheckpoint || 1000;
 
-    // WAL mode allows concurrent readers and single writer without locking
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec("PRAGMA synchronous = NORMAL;");
+    // Set busy_timeout FIRST so concurrent startup/restart processes wait instead of throwing SQLITE_BUSY
     this.db.exec(`PRAGMA busy_timeout = ${busyTimeout};`);
+    // WAL mode allows concurrent readers and single writer without locking
+    try {
+      this.db.exec("PRAGMA journal_mode = WAL;");
+    } catch (err: any) {
+      if (!/locked|busy/i.test(String(err?.message || err))) {
+        throw err;
+      }
+    }
+    this.db.exec("PRAGMA synchronous = NORMAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(`PRAGMA wal_autocheckpoint = ${checkpointPages};`);
     this.db.exec("PRAGMA temp_store = MEMORY;");

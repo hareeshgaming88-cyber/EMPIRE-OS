@@ -2,122 +2,200 @@
 
 @layer base {
   :root {
-    /* Modern SaaS Dark Slate Palette (Linear / ChatGPT inspired) */
-    --canvas-bg: #0F172A;
-    --canvas-surface: #1E293B;
-    --canvas-subtle: #162032;
-    --border-default: #334155;
-    --border-subtle: rgba(51, 65, 85, 0.7);
+    --canvas-bg: #020617;
+    --canvas-surface: rgba(6, 18, 36, 0.82);
+    --canvas-subtle: rgba(8, 25, 48, 0.72);
+    --border-default: rgba(0, 240, 255, 0.42);
+    --border-subtle: rgba(59, 130, 246, 0.28);
 
-    /* Single Vibrant Accent */
-    --accent-primary: #6366F1;
-    --accent-primary-hover: #5558E6;
-    --accent-primary-subtle: rgba(99, 102, 241, 0.14);
+    --accent-primary: #00F0FF;
+    --accent-primary-hover: #38BDF8;
+    --accent-primary-subtle: rgba(0, 240, 255, 0.14);
 
-    /* Backwards-compatible aliases */
-    --vision-glass-bg: #1E293B;
-    --vision-glass-border: #334155;
-    --vision-glass-highlight: rgba(148, 163, 184, 0.18);
-    --vision-border-subtle: #334155;
-    --vision-border-specular: rgba(148, 163, 184, 0.22);
-    --vision-shadow-panel: 0 12px 32px -12px rgba(2, 6, 23, 0.6);
-    --vision-shadow-card: 0 4px 16px -4px rgba(2, 6, 23, 0.45);
-    --accent-cyan: #6366F1;
-    --accent-cyan-subtle: rgba(99, 102, 241, 0.14);
-    --accent-cyan-glow: rgba(99, 102, 241, 0.25);
-    --accent-violet: #6366F1;
-    --accent-violet-subtle: rgba(99, 102, 241, 0.14);
-    --accent-violet-glow: rgba(99, 102, 241, 0.25);
+    --vision-glass-bg: rgba(6, 18, 36, 0.82);
+    --vision-glass-border: rgba(0, 240, 255, 0.42);
+    --vision-glass-highlight: rgba(0, 240, 255, 0.24);
+    --vision-border-subtle: rgba(59, 130, 246, 0.3);
+    --vision-border-specular: rgba(0, 240, 255, 0.45);
+    --vision-shadow-panel: 0 20px 50px rgba(0, 0, 0, 0.78), 0 0 26px rgba(0, 240, 255, 0.14);
+    --vision-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.55);
+    --accent-cyan: #00F0FF;
+    --accent-cyan-subtle: rgba(0, 240, 255, 0.14);
+    --accent-cyan-glow: rgba(0, 240, 255, 0.35);
+    --accent-violet: #3B82F6;
+    --accent-violet-subtle: rgba(59, 130, 246, 0.16);
+    --accent-violet-glow: rgba(59, 130, 246, 0.32);
     --accent-emerald: #10B981;
 
-    /* Typography */
-    --text-primary: #F8FAFC;
+    --text-primary: #E0F7FF;
     --text-secondary: #94A3B8;
     --text-muted: #64748B;
   }
 
   html,
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #0F172A;
-    color: #F8FAFC;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: #020617;
+    color: #E0F7FF;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Unify display headings to crisp Inter sans */
   .font-hud {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    letter-spacing: -0.015em;
+    font-family: 'Orbitron', 'Plus Jakarta Sans', sans-serif;
+    letter-spacing: 0.06em;
   }
 
-  /* Reserve mono strictly for code and tabular numbers */
   .font-mono-tech {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
 
   .font-tech-label {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    letter-spacing: 0.01em;
+    font-family: 'Orbitron', 'Plus Jakarta Sans', sans-serif;
+    letter-spacing: 0.08em;
   }
 }
 
 /* =========================================================================
-   1. CLEAN SAAS SURFACES (#1E293B cards with crisp 1px #334155 borders)
+   1. HOLOGRAPHIC JARVIS CHAMFERED HUD PANELS & DOUBLE NEON BORDERS
    ========================================================================= */
+
+.jarvis-hud-outer {
+  position: relative;
+  padding: 1.5px;
+  background: linear-gradient(
+    135deg,
+    rgba(0, 240, 255, 0.78) 0%,
+    rgba(59, 130, 246, 0.42) 35%,
+    rgba(0, 240, 255, 0.22) 65%,
+    rgba(0, 240, 255, 0.75) 100%
+  );
+  clip-path: polygon(
+    16px 0,
+    calc(100% - 16px) 0,
+    100% 16px,
+    100% calc(100% - 16px),
+    calc(100% - 16px) 100%,
+    16px 100%,
+    0 calc(100% - 16px),
+    0 16px
+  );
+  filter: drop-shadow(0 0 14px rgba(0, 240, 255, 0.2));
+}
+
+.jarvis-hud-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: rgba(6, 18, 36, 0.84);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  clip-path: polygon(
+    15px 0,
+    calc(100% - 15px) 0,
+    100% 15px,
+    100% calc(100% - 15px),
+    calc(100% - 15px) 100%,
+    15px 100%,
+    0 calc(100% - 15px),
+    0 15px
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(59, 130, 246, 0.35),
+    inset 0 0 28px rgba(0, 240, 255, 0.08);
+}
+
+.jarvis-hud-chamfer-sm {
+  clip-path: polygon(
+    10px 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 10px
+  );
+}
+
+.jarvis-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 240, 255, 0.035) 0px,
+    rgba(0, 240, 255, 0.035) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
+.jarvis-perspective-grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 240, 255, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 240, 255, 0.14) 1px, transparent 1px);
+  background-size: 46px 46px;
+  transform: perspective(680px) rotateX(62deg);
+  transform-origin: center bottom;
+}
 
 .vision-glass,
 .vision-floating-glass,
 .holo-panel,
 .holo-panel-orange {
-  background: #1E293B;
-  border: 1px solid #334155;
-  box-shadow: 0 8px 24px -10px rgba(2, 6, 23, 0.55);
-  border-radius: 0.875rem;
+  background: rgba(6, 18, 36, 0.82);
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  box-shadow:
+    inset 0 0 0 1px rgba(59, 130, 246, 0.2),
+    0 10px 30px -10px rgba(0, 0, 0, 0.72),
+    0 0 18px rgba(0, 240, 255, 0.1);
+  border-radius: 0.75rem;
+  backdrop-filter: blur(14px);
   position: relative;
 }
 
 .vision-card,
 .cyber-card {
-  background: #1E293B;
-  border: 1px solid #334155;
-  border-radius: 0.875rem;
-  box-shadow: 0 2px 10px -2px rgba(2, 6, 23, 0.35);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  background: rgba(6, 18, 36, 0.78);
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  border-radius: 0.75rem;
+  box-shadow: inset 0 0 16px rgba(0, 240, 255, 0.04);
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .vision-card:hover,
 .cyber-card:hover {
-  border-color: #475569;
-  background: #233046;
+  border-color: rgba(0, 240, 255, 0.58);
+  background: rgba(8, 26, 52, 0.88);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.14);
 }
 
 .cyber-card-active {
-  background: #1E293B;
-  border: 1px solid #6366F1;
-  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.25);
-  border-radius: 0.875rem;
+  background: rgba(8, 28, 56, 0.9);
+  border: 1px solid #00F0FF;
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.24);
+  border-radius: 0.75rem;
 }
 
 /* =========================================================================
-   2. UNIFIED BUTTON UTILITIES (Single Indigo #6366F1 primary accent)
+   2. HUD ACTION BUTTONS & NEON ACCENTS
    ========================================================================= */
 
 .liquid-btn-violet,
 .liquid-btn-cyan {
-  background: #6366F1;
-  border: 1px solid #6366F1;
-  color: #FFFFFF;
-  font-weight: 500;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(59, 130, 246, 0.34));
+  border: 1px solid rgba(0, 240, 255, 0.65);
+  color: #ECFEFF;
+  font-weight: 600;
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.22);
+  transition: all 0.16s ease;
 }
 
 .liquid-btn-violet:hover,
 .liquid-btn-cyan:hover {
-  background: #5558E6;
-  border-color: #5558E6;
+  background: linear-gradient(135deg, rgba(0, 240, 255, 0.34), rgba(59, 130, 246, 0.48));
+  border-color: #00F0FF;
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.4);
 }
 
 .liquid-btn-violet:active,
@@ -126,41 +204,51 @@
 }
 
 .liquid-btn-glass {
-  background: #0F172A;
-  border: 1px solid #334155;
-  color: #E2E8F0;
+  background: rgba(6, 18, 36, 0.82);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  color: #BAE6FD;
   font-weight: 500;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: all 0.16s ease;
 }
 
 .liquid-btn-glass:hover {
-  background: #1E293B;
-  border-color: #475569;
+  background: rgba(8, 28, 56, 0.92);
+  border-color: rgba(0, 240, 255, 0.65);
   color: #FFFFFF;
 }
 
-/* Calm utility aliases (no harsh neon glows) */
-.neon-glow-violet,
 .neon-glow-cyan {
-  text-shadow: none;
+  text-shadow: 0 0 12px rgba(0, 240, 255, 0.55);
+}
+
+.neon-glow-violet {
+  text-shadow: 0 0 12px rgba(59, 130, 246, 0.55);
+}
+
+.neon-border-cyan {
+  border-color: rgba(0, 240, 255, 0.5);
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.2);
 }
 
 .neon-border-violet,
-.neon-border-cyan,
 .neon-border-dual {
-  border-color: #334155;
-  box-shadow: none;
-}
-
-/* Disable heavy ambient animated orbs in favor of crisp SaaS clarity */
-.ambient-light-violet,
-.ambient-light-cyan {
-  display: none;
+  border-color: rgba(59, 130, 246, 0.5);
+  box-shadow: 0 0 16px rgba(59, 130, 246, 0.18);
 }
 
 /* =========================================================================
-   3. HUD ANIMATION KEYFRAMES (kept for Game/Second Brain/Diagnostic widgets)
+   3. JARVIS ARC REACTOR & TELEMETRY KEYFRAMES
    ========================================================================= */
+
+@keyframes arcSpinCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes arcSpinCCW {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
 
 @keyframes orbitRotate1 {
   0% { transform: rotateX(65deg) rotateY(15deg) rotateZ(0deg); }
@@ -187,10 +275,15 @@
   100% { transform: rotate(360deg); }
 }
 
-@keyframes waveBounce {
-  0%, 100% { height: 6px; opacity: 0.5; }
-  50% { height: 30px; opacity: 1; }
+@keyframes hudPulseGlow {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
 }
+
+.arc-spin-1 { animation: arcSpinCW 14s linear infinite; transform-origin: center; }
+.arc-spin-2 { animation: arcSpinCCW 10s linear infinite; transform-origin: center; }
+.arc-spin-3 { animation: arcSpinCW 7s linear infinite; transform-origin: center; }
+.arc-spin-4 { animation: arcSpinCCW 22s linear infinite; transform-origin: center; }
 
 .orbit-ring-1 { animation: orbitRotate1 9s linear infinite; transform-style: preserve-3d; }
 .orbit-ring-2 { animation: orbitRotate2 14s linear infinite; transform-style: preserve-3d; }
@@ -198,26 +291,38 @@
 .orbit-ring-4 { animation: orbitRotate4 32s linear infinite; }
 .radar-sweep-hand { animation: radarSweep 3s linear infinite; transform-origin: center center; }
 
-/* Subtle SaaS Scrollbar */
+@media (prefers-reduced-motion: reduce) {
+  .arc-spin-1, .arc-spin-2, .arc-spin-3, .arc-spin-4,
+  .orbit-ring-1, .orbit-ring-2, .orbit-ring-3, .orbit-ring-4,
+  .radar-sweep-hand {
+    animation: none !important;
+  }
+}
+
+/* Custom Sci-Fi Scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #0F172A;
+  background: rgba(2, 6, 23, 0.85);
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: rgba(0, 240, 255, 0.28);
   border-radius: 9999px;
-  border: 2px solid #0F172A;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: rgba(0, 240, 255, 0.55);
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.35) rgba(2, 6, 23, 0.7);
 }
 
 .cyber-grid {
   background-image:
-    linear-gradient(to right, rgba(51, 65, 85, 0.25) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(51, 65, 85, 0.25) 1px, transparent 1px);
+    linear-gradient(to right, rgba(0, 240, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 240, 255, 0.08) 1px, transparent 1px);
   background-size: 40px 40px;
 }

@@ -31,10 +31,17 @@ import {
   Globe,
 } from "lucide-react";
 import { MasterBrainConsole } from "./MasterBrainConsole";
+import { JarvisAutoRepairHud } from "./JarvisAutoRepairHud";
 import { MasterPlan, PlanStep, UserConsentRequest } from "../types/empire";
 import { MainAiParticleFace, AiFaceState } from "./MainAiParticleFace";
 import { useAppHealth } from "../context/AppHealthContext";
 import { dispatchTabAction } from "../state/appActionBus";
+import {
+  jarvisNeuralVoice,
+  JARVIS_VOICE_OPTIONS,
+  JarvisVoiceId,
+  JarvisVoiceSnapshot,
+} from "../services/jarvisNeuralVoice";
 
 export type VoiceLangMode = "auto" | "ml-IN" | "en-IN";
 
@@ -76,13 +83,13 @@ export interface ChatMessage {
 }
 
 interface NormalAppChatProps {
-  onNavigateToModule: (tab: string) => void;
-  onOpenVoice: () => void;
-  currentPlan: MasterPlan | null;
-  isAiProcessing: boolean;
-  onPlanGenerated: (plan: MasterPlan) => void;
-  onStepExecute: (step: PlanStep) => Promise<any>;
-  onRequestConsent: (
+  onNavigateToModule?: (tab: string) => void;
+  onOpenVoice?: () => void;
+  currentPlan?: MasterPlan | null;
+  isAiProcessing?: boolean;
+  onPlanGenerated?: (plan: MasterPlan) => void;
+  onStepExecute?: (step: PlanStep) => Promise<any>;
+  onRequestConsent?: (
     consent: UserConsentRequest,
     appName: string,
     onApprove: () => void
@@ -92,7 +99,6 @@ interface NormalAppChatProps {
 }
 
 const STORAGE_LANG_KEY = "empire_jarvis_voice_lang";
-const STORAGE_TTS_KEY = "empire_jarvis_voice_reply";
 const MAX_RECORD_SECONDS = 30;
 const WAVE_BAR_COUNT = 22;
 
@@ -121,52 +127,6 @@ function cleanTextForSpeech(text: string): string {
     .replace(/\.{2,}/g, ".")
     .replace(/\s{2,}/g, " ")
     .trim();
-}
-
-/**
- * Select the clearest available browser/system voice for Malayalam ('ml-IN')
- * or Indian English ('en-IN').
- */
-function pickBestVoice(
-  voices: SpeechSynthesisVoice[],
-  targetLang: "ml-IN" | "en-IN"
-): SpeechSynthesisVoice | null {
-  if (!voices.length) return null;
-
-  const scoreVoice = (v: SpeechSynthesisVoice): number => {
-    const lang = v.lang.toLowerCase();
-    const name = v.name.toLowerCase();
-    let score = 0;
-
-    if (targetLang === "ml-IN") {
-      if (lang === "ml-in") score += 100;
-      else if (lang.startsWith("ml")) score += 80;
-      else if (lang === "en-in") score += 20;
-      else return -1;
-    } else {
-      if (lang === "en-in") score += 100;
-      else if (lang.startsWith("en-gb") || lang.startsWith("en-us")) score += 60;
-      else if (lang.startsWith("en")) score += 45;
-      else return -1;
-    }
-
-    if (/google/.test(name)) score += 25;
-    if (/natural|neural|online|microsoft/.test(name)) score += 20;
-    if (/neerja|heera|rishi|veena|sobhana|midhun|prabhat|swara|samantha|aria|jenny/.test(name)) score += 18;
-    if (v.localService) score += 5;
-    return score;
-  };
-
-  let best: SpeechSynthesisVoice | null = null;
-  let bestScore = -1;
-  for (const voice of voices) {
-    const s = scoreVoice(voice);
-    if (s > bestScore) {
-      bestScore = s;
-      best = voice;
-    }
-  }
-  return best;
 }
 
 function getSupportedAudioMimeType(): string {
@@ -225,9 +185,10 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [waveBars, setWaveBars] = useState<number[]>(() => new Array(WAVE_BAR_COUNT).fill(14));
   const [isCommandSwitching, setIsCommandSwitching] = useState(false);
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
-  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voiceState, setVoiceState] = useState<JarvisVoiceSnapshot>(() =>
+    jarvisNeuralVoice.getSnapshot()
+  );
   const [voiceStatusNote, setVoiceStatusNote] = useState<string | null>(null);
 
   const [voiceLang, setVoiceLang] = useState<VoiceLangMode>(() => {
@@ -238,13 +199,9 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     return "auto";
   });
 
-  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_TTS_KEY);
-      if (saved === "false") return false;
-    } catch {}
-    return true;
-  });
+  const voiceReplyEnabled = !voiceState.muted;
+  const speakingMessageId =
+    voiceState.phase !== "idle" ? voiceState.activeMessageId : null;
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -270,32 +227,24 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     },
   ]);
 
-  // Persist voice preferences
+  // Persist language preference
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_LANG_KEY, voiceLang);
     } catch {}
   }, [voiceLang]);
 
+  // Subscribe to shared Gemini Neural Voice engine
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_TTS_KEY, String(voiceReplyEnabled));
-    } catch {}
-  }, [voiceReplyEnabled]);
-
-  // Load browser TTS voices reliably
-  useEffect(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const syncVoices = () => {
-      try {
-        setAvailableVoices(window.speechSynthesis.getVoices() || []);
-      } catch {}
-    };
-    syncVoices();
-    window.speechSynthesis.addEventListener?.("voiceschanged", syncVoices);
+    const unsubscribe = jarvisNeuralVoice.subscribe((snap) => {
+      setVoiceState(snap);
+      if (snap.error) {
+        setVoiceStatusNote(`Neural voice: ${snap.error}`);
+      }
+    });
     return () => {
-      window.speechSynthesis.removeEventListener?.("voiceschanged", syncVoices);
-      window.speechSynthesis.cancel();
+      unsubscribe();
+      jarvisNeuralVoice.stop();
     };
   }, []);
 
@@ -342,77 +291,55 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   // Reactive Jarvis avatar state
   const jarvisState: AiFaceState = isListening
     ? "listening"
-    : speakingMessageId !== null
+    : voiceState.phase === "speaking"
     ? "speaking"
     : isCommandSwitching
     ? "searching"
-    : isProcessingLocal || isAnalyzingAudio || isAiProcessing
+    : isProcessingLocal || isAnalyzingAudio || isAiProcessing || voiceState.phase === "synthesizing"
     ? "thinking"
     : "idle";
 
   const jarvisStatusLabel =
     jarvisState === "listening"
       ? `Recording · ${formatDuration(recordSeconds)} · Tap to send`
+      : voiceState.phase === "synthesizing"
+      ? `Synthesizing neural voice · ${voiceState.voice}...`
+      : voiceState.phase === "speaking"
+      ? `Speaking · ${voiceState.voice}`
       : isAnalyzingAudio
       ? "Listening to your audio with Gemini Flash..."
       : jarvisState === "thinking"
       ? "Thinking with Gemini Flash..."
-      : jarvisState === "speaking"
-      ? "Speaking..."
       : jarvisState === "searching"
       ? "Opening workspace..."
-      : `Jarvis Ready · ${
+      : `Jarvis Ready · ${voiceState.voice} · ${
           voiceLang === "auto" ? "Auto" : voiceLang === "ml-IN" ? "മലയാളം" : "English"
         }`;
 
-  // Speak response with clearest available ml-IN or en-IN voice
+  // Speak response with Gemini Neural Voice (Charon / Puck / Kore / Aoede)
   const speakText = useCallback(
     (messageId: string, text: string, force = false) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-
-      if (!force && speakingMessageId === messageId) {
-        window.speechSynthesis.cancel();
-        setSpeakingMessageId(null);
-        return;
-      }
-
       const cleaned = cleanTextForSpeech(text);
       if (!cleaned) return;
-
-      window.speechSynthesis.cancel();
-      const targetLang: "ml-IN" | "en-IN" = hasMalayalamScript(cleaned) ? "ml-IN" : "en-IN";
-      const utterance = new SpeechSynthesisUtterance(cleaned);
-      utterance.lang = targetLang;
-      utterance.rate = targetLang === "ml-IN" ? 0.94 : 1.0;
-      utterance.pitch = 1.0;
-
-      const voices = availableVoices.length
-        ? availableVoices
-        : window.speechSynthesis.getVoices() || [];
-      const chosenVoice = pickBestVoice(voices, targetLang);
-      if (chosenVoice) {
-        utterance.voice = chosenVoice;
-      }
-
-      utterance.onstart = () => setSpeakingMessageId(messageId);
-      utterance.onend = () => setSpeakingMessageId(null);
-      utterance.onerror = () => setSpeakingMessageId(null);
-
-      setSpeakingMessageId(messageId);
-      window.speechSynthesis.speak(utterance);
+      const targetLang: "auto" | "ml-IN" | "en-IN" =
+        voiceLang !== "auto" ? voiceLang : hasMalayalamScript(cleaned) ? "ml-IN" : "en-IN";
+      void jarvisNeuralVoice.speak({
+        messageId,
+        text: cleaned,
+        voice: voiceState.voice,
+        language: targetLang,
+        force,
+      });
     },
-    [availableVoices, speakingMessageId]
+    [voiceLang, voiceState.voice]
   );
 
   const handleToggleVoiceReply = () => {
-    setVoiceReplyEnabled((prev) => {
-      const next = !prev;
-      if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        setSpeakingMessageId(null);
-      }
-      return next;
-    });
+    jarvisNeuralVoice.toggleMute();
+  };
+
+  const handleSelectVoice = (nextVoice: JarvisVoiceId) => {
+    jarvisNeuralVoice.setVoice(nextVoice);
   };
 
   // Auto-scroll smoothly when messages arrive
@@ -508,8 +435,8 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
           if (navTimerRef.current) clearTimeout(navTimerRef.current);
           navTimerRef.current = setTimeout(() => {
             setIsCommandSwitching(false);
-            onNavigateToModule(navTarget);
-          }, mode === "voice" ? 1100 : 700);
+            onNavigateToModule?.(navTarget);
+          }, mode === "voice" ? 400 : 180);
         }
       };
 
@@ -530,7 +457,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
           }
         : null;
 
-      if (pendingConsent) {
+      if (pendingConsent && onRequestConsent) {
         onRequestConsent(pendingConsent, cmd.targetName || navTarget, () => {
           void fetch("/api/audit/consent", {
             method: "POST",
@@ -724,11 +651,8 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     if (typeof window === "undefined") return;
     if (isProcessingLocal || isAnalyzingAudio) return;
 
-    // Stop TTS so mic doesn't record Jarvis speaking
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      setSpeakingMessageId(null);
-    }
+    // Stop neural TTS so mic doesn't record Jarvis speaking
+    jarvisNeuralVoice.stop();
 
     if (
       !navigator.mediaDevices?.getUserMedia ||
@@ -850,10 +774,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   };
 
   const clearChat = () => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSpeakingMessageId(null);
+    jarvisNeuralVoice.stop();
     setVoiceStatusNote(null);
     setMessages([
       {
@@ -899,13 +820,10 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   };
 
   const quickPrompts = [
-    { label: "Open App Builder", text: "Open App Builder" },
-    { label: "ആപ്പ് ബിൽഡർ തുറക്കൂ", text: "ആപ്പ് ബിൽഡർ തുറക്കൂ" },
-    { label: "Design Helper", text: "Open Design Helper" },
-    { label: "Trading Assistant", text: "Open Trading Assistant" },
-    { label: "Video Tools", text: "Open Video Tools" },
-    { label: "Run Diagnostics", text: "Run system diagnostics" },
-    { label: "Manglish chat", text: "Sugamano Jarvis? Empire OS engane work cheyyunnu?" },
+    { label: "App Builder", text: "Open App Builder" },
+    { label: "3D Arch Studio", text: "Open 3D Arch Studio" },
+    { label: "Malayalam Video Studio", text: "Open AI Video Studio" },
+    { label: "System Diagnostics", text: "Run system diagnostics" },
   ];
 
   const langOptions: { id: VoiceLangMode; label: string; title: string }[] = [
@@ -914,53 +832,70 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     { id: "en-IN", label: "en-IN", title: "Prioritize Indian English & Manglish understanding & TTS" },
   ];
 
+  const [showAutoRepairHud, setShowAutoRepairHud] = useState(false);
+
   return (
-    <div className="flex flex-col min-h-[calc(100vh-8.5rem)] max-w-4xl mx-auto w-full">
-      {/* Compact Single Control Strip (No duplicate title banner) */}
+    <div className="flex flex-col min-h-[calc(100vh-8.5rem)] max-w-4xl mx-auto w-full space-y-4">
+      {/* Compact Single Control Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-[#1E293B] border border-[#334155]">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center p-0.5 jarvis-hud-chamfer-sm bg-[#041022]/90 border border-cyan-500/35">
+            <button
+              type="button"
+              onClick={() => setChatMode("quick_assistant")}
+              className={`px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                chatMode === "quick_assistant"
+                  ? "bg-cyan-500/25 text-[#00F0FF] border border-cyan-400/50"
+                  : "text-cyan-200/70 hover:text-cyan-50"
+              }`}
+            >
+              Jarvis
+            </button>
+            <button
+              type="button"
+              onClick={() => setChatMode("master_orchestrator")}
+              className={`px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                chatMode === "master_orchestrator"
+                  ? "bg-cyan-500/25 text-[#00F0FF] border border-cyan-400/50"
+                  : "text-cyan-200/70 hover:text-cyan-50"
+              }`}
+            >
+              Step Planner
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setChatMode("quick_assistant")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-              chatMode === "quick_assistant"
-                ? "bg-[#6366F1] text-white"
-                : "text-slate-400 hover:text-slate-100"
+            onClick={() => setShowAutoRepairHud((prev) => !prev)}
+            className={`px-3 py-1.5 jarvis-hud-chamfer-sm border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+              showAutoRepairHud
+                ? "bg-cyan-500/25 border-[#00F0FF]/60 text-[#00F0FF]"
+                : "bg-[#041022]/90 border-cyan-500/35 text-cyan-200 hover:text-white"
             }`}
           >
-            Jarvis
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatMode("master_orchestrator")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-              chatMode === "master_orchestrator"
-                ? "bg-[#6366F1] text-white"
-                : "text-slate-400 hover:text-slate-100"
-            }`}
-          >
-            Step Planner
+            <Activity className="w-3.5 h-3.5 text-[#00F0FF]" />
+            <span>Diagnostics &amp; Auto-Repair</span>
           </button>
         </div>
 
         <div className="flex items-center gap-2">
           {/* Language Hint Switcher: Auto / ml-IN / en-IN */}
           <div
-            className="inline-flex items-center p-0.5 rounded-lg bg-[#1E293B] border border-[#334155]"
+            className="inline-flex items-center p-0.5 jarvis-hud-chamfer-sm bg-[#041022]/90 border border-cyan-500/35"
             role="group"
             aria-label="Voice language preference"
           >
-            <Globe className="w-3.5 h-3.5 text-slate-400 ml-2 mr-1 shrink-0" />
+            <Globe className="w-3.5 h-3.5 text-cyan-400 ml-2 mr-1 shrink-0" />
             {langOptions.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 title={opt.title}
                 onClick={() => setVoiceLang(opt.id)}
-                className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                   voiceLang === opt.id
-                    ? "bg-[#6366F1]/25 text-indigo-200"
-                    : "text-slate-400 hover:text-slate-100"
+                    ? "bg-cyan-500/25 text-[#00F0FF]"
+                    : "text-cyan-200/70 hover:text-white"
                 }`}
               >
                 {opt.label}
@@ -968,19 +903,37 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
             ))}
           </div>
 
+          {/* Neural Voice Selector */}
+          <label className="sr-only" htmlFor="jarvis-neural-voice-select">
+            Jarvis Neural Voice
+          </label>
+          <select
+            id="jarvis-neural-voice-select"
+            value={voiceState.voice}
+            onChange={(e) => handleSelectVoice(e.target.value as JarvisVoiceId)}
+            title="Select Jarvis neural voice (Gemini Native Audio)"
+            className="h-8 px-2.5 jarvis-hud-chamfer-sm bg-[#041022]/90 border border-cyan-500/35 hover:border-[#00F0FF]/60 text-[11px] font-medium text-cyan-100 outline-none cursor-pointer transition-colors"
+          >
+            {JARVIS_VOICE_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} className="bg-[#041022] text-cyan-100">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
           {/* Voice Output Mute / Unmute */}
           <button
             type="button"
             onClick={handleToggleVoiceReply}
-            className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`h-8 px-2.5 jarvis-hud-chamfer-sm border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
               voiceReplyEnabled
-                ? "bg-[#1E293B] border-[#6366F1]/40 text-indigo-200 hover:bg-slate-700/70"
-                : "bg-[#1E293B] border-[#334155] text-slate-400 hover:text-slate-100"
+                ? "bg-[#041022]/90 border-[#00F0FF]/45 text-cyan-100 hover:bg-cyan-500/15"
+                : "bg-[#041022]/90 border-cyan-500/25 text-slate-400 hover:text-white"
             }`}
-            title={voiceReplyEnabled ? "Mute automatic voice reply" : "Enable automatic voice reply"}
+            title={voiceReplyEnabled ? "Mute automatic neural voice reply" : "Unmute automatic neural voice reply"}
           >
             {voiceReplyEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-[#818CF8]" />
+              <Volume2 className="w-3.5 h-3.5 text-[#00F0FF]" />
             ) : (
               <VolumeX className="w-3.5 h-3.5 text-slate-500" />
             )}
@@ -991,7 +944,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
           <button
             type="button"
             onClick={clearChat}
-            className="h-8 w-8 rounded-lg bg-[#1E293B] hover:bg-slate-700/70 border border-[#334155] text-slate-400 hover:text-slate-100 flex items-center justify-center transition-colors cursor-pointer"
+            className="h-8 w-8 jarvis-hud-chamfer-sm bg-[#041022]/90 hover:bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             title="Clear conversation"
             aria-label="Clear conversation"
           >
@@ -1000,20 +953,22 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
         </div>
       </div>
 
-      {/* Unified Reactive Jarvis Core (seamlessly blended at top center) */}
+      {showAutoRepairHud && <JarvisAutoRepairHud />}
+
+      {/* Unified Reactive Arc Reactor Core */}
       <div className="w-full shrink-0">
         <MainAiParticleFace
           variant="jarvis"
           workMode={jarvisState}
           autoSyncWorkMode={true}
-          height={196}
+          height={216}
           statusLabel={jarvisStatusLabel}
           onCoreClick={toggleSpeech}
         />
       </div>
 
       {chatMode === "master_orchestrator" ? (
-        <div className="mt-4 rounded-xl border border-[#334155] bg-[#1E293B] p-4 sm:p-5">
+        <div className="mt-4 jarvis-hud-chamfer-sm border border-cyan-500/35 bg-[#041022]/85 p-4 sm:p-5">
           <MasterBrainConsole
             currentPlan={currentPlan}
             isProcessing={isAiProcessing}
@@ -1023,7 +978,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
           />
         </div>
       ) : (
-        /* Seamless Conversation Stream & Composer flowing right below the Jarvis core */
+        /* Seamless Conversation Stream & Composer flowing right below the Arc Reactor core */
         <div className="flex-1 flex flex-col min-h-0 pt-3">
           {/* Messages */}
           <div className="flex-1 space-y-4 pb-5 px-1 sm:px-2">
@@ -1038,10 +993,10 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                   className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
                 >
                   <div
-                    className={`max-w-[92%] sm:max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    className={`max-w-[92%] sm:max-w-[82%] jarvis-hud-chamfer-sm px-4 py-3 text-sm leading-relaxed ${
                       isUser
-                        ? "bg-[#6366F1] text-white rounded-br-sm shadow-sm"
-                        : "bg-[#1E293B] border border-[#334155] text-slate-100 rounded-bl-sm"
+                        ? "bg-gradient-to-r from-blue-600/45 to-cyan-500/35 border border-[#00F0FF]/55 text-cyan-50 shadow-[0_0_16px_rgba(0,240,255,0.16)]"
+                        : "bg-[#041022]/88 border border-cyan-500/35 text-cyan-50 shadow-[inset_0_0_16px_rgba(0,240,255,0.05)]"
                     }`}
                   >
                     {isUser ? (
@@ -1181,7 +1136,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                         {m.dispatchedTo.module && (
                           <button
                             type="button"
-                            onClick={() => onNavigateToModule(m.dispatchedTo!.module)}
+                            onClick={() => onNavigateToModule?.(m.dispatchedTo!.module)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E293B] hover:bg-slate-700/80 border border-[#334155] text-xs font-medium text-slate-200 transition-colors cursor-pointer"
                           >
                             <span>Go to {m.dispatchedTo.moduleName}</span>
@@ -1247,18 +1202,18 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
           </div>
 
           {/* Sticky Composer at bottom of Jarvis workspace */}
-          <div className="sticky bottom-0 pt-3 pb-1 bg-gradient-to-t from-[#0F172A] via-[#0F172A] to-transparent space-y-2.5">
-            {/* Quick Suggestion Row */}
+          <div className="sticky bottom-0 pt-3 pb-1 bg-gradient-to-t from-[#061224] via-[#061224]/95 to-transparent space-y-2.5">
+            {/* Single-Row Unique Tool Quick-Action Chips */}
             {!isListening && (
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#818CF8] shrink-0 mr-0.5" />
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 flex-nowrap">
+                <Sparkles className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
                 {quickPrompts.map((qp) => (
                   <button
                     key={qp.label}
                     type="button"
                     onClick={() => void handleDispatch(qp.text)}
                     disabled={isProcessingLocal || isAnalyzingAudio}
-                    className="shrink-0 px-2.5 py-1 rounded-lg bg-[#1E293B] hover:bg-slate-700/70 border border-[#334155] text-xs text-slate-300 hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                    className="shrink-0 px-3 py-1 jarvis-hud-chamfer-sm bg-[#041022]/90 hover:bg-cyan-500/20 border border-cyan-500/35 text-xs font-medium text-cyan-100 hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
                   >
                     {qp.label}
                   </button>
@@ -1268,7 +1223,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
 
             {/* Status / Mic Error Note */}
             {voiceStatusNote && !isListening && (
-              <div className="px-3 py-1.5 rounded-lg bg-[#1E293B] border border-amber-500/35 text-xs text-amber-200 flex items-center justify-between gap-2">
+              <div className="px-3 py-1.5 jarvis-hud-chamfer-sm bg-[#041022]/90 border border-amber-400/45 text-xs text-amber-200 flex items-center justify-between gap-2">
                 <span>{voiceStatusNote}</span>
                 <button
                   type="button"
@@ -1283,10 +1238,10 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
 
             {/* Live Recording Waveform Bar OR Standard Input Form */}
             {isListening ? (
-              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#1E293B] border border-emerald-500/50 shadow-sm">
+              <div className="flex items-center gap-3 p-2.5 jarvis-hud-chamfer-sm bg-[#041022]/95 border border-[#00F0FF]/60 shadow-[0_0_14px_rgba(0,240,255,0.2)]">
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-xs font-medium text-emerald-300 tabular-nums">
+                  <span className="text-xs font-mono-tech font-medium text-[#00F0FF] tabular-nums">
                     {formatDuration(recordSeconds)}
                   </span>
                 </div>
@@ -1299,7 +1254,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                   {waveBars.map((pct, idx) => (
                     <span
                       key={idx}
-                      className="w-[3px] rounded-full bg-emerald-400 transition-[height] duration-75"
+                      className="w-[3px] rounded-full bg-[#00F0FF] transition-[height] duration-75"
                       style={{ height: `${Math.max(4, Math.round((pct / 100) * 28))}px` }}
                     />
                   ))}
@@ -1309,7 +1264,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                   <button
                     type="button"
                     onClick={() => stopRecording(true)}
-                    className="h-9 px-2.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 border border-[#334155] text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
+                    className="h-9 px-2.5 jarvis-hud-chamfer-sm bg-[#020617] hover:bg-slate-900 border border-cyan-500/35 text-xs font-medium text-cyan-200 hover:text-white flex items-center gap-1 cursor-pointer"
                     title="Cancel recording"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1318,7 +1273,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                   <button
                     type="button"
                     onClick={() => stopRecording(false)}
-                    className="h-9 px-3 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    className="h-9 px-3 jarvis-hud-chamfer-sm bg-cyan-500/25 hover:bg-cyan-500/40 border border-[#00F0FF] text-cyan-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     title="Stop recording and send to Gemini Flash"
                   >
                     <Square className="w-3 h-3 fill-current" />
@@ -1332,22 +1287,22 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                   e.preventDefault();
                   void handleDispatch();
                 }}
-                className="flex items-center gap-2 p-2 rounded-xl bg-[#1E293B] border border-[#334155] focus-within:border-[#6366F1] transition-colors"
+                className="flex items-center gap-2 p-2 jarvis-hud-chamfer-sm bg-[#041022]/90 border border-cyan-500/40 focus-within:border-[#00F0FF] focus-within:shadow-[0_0_14px_rgba(0,240,255,0.22)] transition-all"
               >
                 <input
                   type="text"
                   value={inputVal}
                   onChange={(e) => setInputVal(e.target.value)}
-                  placeholder="Ask Jarvis in English, മലയാളം, or Manglish — or tap mic to speak..."
+                  placeholder="Ask JARVIS in English, മലയാളം, or Manglish — or tap reactor..."
                   disabled={isProcessingLocal || isAnalyzingAudio}
-                  className="flex-1 min-w-0 bg-transparent px-2.5 py-1.5 text-sm text-white placeholder-slate-400 outline-none disabled:opacity-50"
+                  className="flex-1 min-w-0 bg-transparent px-2.5 py-1.5 text-sm text-cyan-50 placeholder-cyan-300/45 outline-none disabled:opacity-50"
                 />
 
                 <button
                   type="button"
                   onClick={toggleSpeech}
                   disabled={isProcessingLocal || isAnalyzingAudio}
-                  className="h-9 w-9 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-slate-300 hover:text-emerald-300 border border-[#334155] flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+                  className="h-9 w-9 jarvis-hud-chamfer-sm bg-[#020617] hover:bg-cyan-500/20 text-cyan-300 hover:text-[#00F0FF] border border-cyan-500/40 flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer shrink-0"
                   title="Record voice directly for Gemini Flash (Malayalam, English & Manglish)"
                   aria-label="Start voice recording"
                 >
@@ -1357,14 +1312,14 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                 <button
                   type="submit"
                   disabled={!inputVal.trim() || isProcessingLocal || isAnalyzingAudio}
-                  className="h-9 px-3.5 rounded-lg bg-[#6366F1] hover:bg-[#5558E6] disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  className="h-9 px-3.5 jarvis-hud-chamfer-sm bg-cyan-500/25 hover:bg-cyan-500/40 border border-[#00F0FF]/70 disabled:opacity-40 text-cyan-50 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   title="Send message"
                   aria-label="Send message"
                 >
                   {isProcessingLocal || isAnalyzingAudio ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Send className="w-4 h-4" />
+                    <Send className="w-4 h-4 text-[#00F0FF]" />
                   )}
                 </button>
               </form>

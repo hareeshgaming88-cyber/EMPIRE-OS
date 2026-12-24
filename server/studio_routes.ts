@@ -3,7 +3,7 @@ import { GoogleGenAI } from "@google/genai";
 
 // Free-tier Gemini Flash models prioritized by verified latency in this environment
 // (never use deprecated gemini-1.5-flash / gemini-2.0-flash)
-const FREE_FLASH_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"] as const;
+const FREE_FLASH_MODELS = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-hydrogen"] as const;
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey = "";
@@ -105,41 +105,54 @@ async function runInteractionWithFallback(params: {
   const perModelTimeout = params.timeoutMs ?? 25000;
   let lastErr: any = null;
   for (const model of FREE_FLASH_MODELS) {
-    try {
-      const requestBody: Record<string, any> = {
-        model,
-        input: params.input,
-        store: false,
-      };
-      if (params.system_instruction) {
-        requestBody.system_instruction = params.system_instruction;
-      }
-      if (params.response_format) {
-        requestBody.response_format = params.response_format;
-      }
-      if (params.tools && params.tools.length > 0) {
-        requestBody.tools = params.tools;
-      }
+    const maxAttempts = model === "gemini-3.5-flash-lite" ? 2 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const requestBody: Record<string, any> = {
+          model,
+          input: params.input,
+          generation_config: {
+            thinking_level: model === "gemini-4-hydrogen" ? "low" : "minimal",
+          },
+          store: false,
+        };
+        if (params.system_instruction) {
+          requestBody.system_instruction = params.system_instruction;
+        }
+        if (params.response_format) {
+          requestBody.response_format = params.response_format;
+        }
+        if (params.tools && params.tools.length > 0) {
+          requestBody.tools = params.tools;
+        }
 
-      const interaction: any = await withTimeout(
-        ai.interactions.create(requestBody as any),
-        perModelTimeout,
-        `Model ${model}`
-      );
-      const text = typeof interaction?.output_text === "string" ? interaction.output_text : "";
-      if (!text.trim()) {
-        throw new Error(`Model ${model} returned an empty response.`);
-      }
-      return {
-        text,
-        model,
-        steps: Array.isArray(interaction?.steps) ? interaction.steps : [],
-      };
-    } catch (err: any) {
-      lastErr = err;
-      const errMsg = String(err?.message || err);
-      if (/API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(errMsg)) {
-        throw err;
+        const interaction: any = await withTimeout(
+          ai.interactions.create(requestBody as any),
+          perModelTimeout,
+          `Model ${model}`
+        );
+        const text = typeof interaction?.output_text === "string" ? interaction.output_text : "";
+        if (!text.trim()) {
+          throw new Error(`Model ${model} returned an empty response.`);
+        }
+        return {
+          text,
+          model,
+          steps: Array.isArray(interaction?.steps) ? interaction.steps : [],
+        };
+      } catch (err: any) {
+        lastErr = err;
+        const errMsg = String(err?.message || err);
+        if (/API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(errMsg)) {
+          throw err;
+        }
+        const isTransient =
+          errMsg.includes("503") || errMsg.includes("high demand") || errMsg.includes("UNAVAILABLE") || errMsg.includes("429");
+        if (isTransient && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 450));
+          continue;
+        }
+        break;
       }
     }
   }

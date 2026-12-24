@@ -401,6 +401,125 @@ export class MigrationManager {
           try { db.exec("ALTER TABLE generated_apps ADD COLUMN data_json TEXT;"); } catch {}
         },
       },
+      {
+        version: 4,
+        name: "004_ai_video_studio_phase1",
+        up: (db: DatabaseManager) => {
+          db.exec(`
+            CREATE TABLE IF NOT EXISTS media_assets (
+              id TEXT PRIMARY KEY,
+              project_id TEXT,
+              asset_type TEXT NOT NULL CHECK (asset_type IN ('reference_image','bgm_audio','scene_clip','subtitle_ass','thumbnail','final_mp4')),
+              file_name TEXT NOT NULL,
+              storage_path TEXT NOT NULL,
+              mime_type TEXT NOT NULL,
+              size_bytes INTEGER NOT NULL DEFAULT 0,
+              url TEXT NOT NULL,
+              metadata_json TEXT NOT NULL DEFAULT '{}',
+              created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_media_assets_project ON media_assets(project_id);
+            CREATE INDEX IF NOT EXISTS idx_media_assets_type ON media_assets(asset_type);
+
+            CREATE TABLE IF NOT EXISTS video_projects (
+              id TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              prompt TEXT NOT NULL,
+              language TEXT NOT NULL DEFAULT 'bilingual',
+              target_duration_sec INTEGER NOT NULL DEFAULT 20,
+              aspect_ratio TEXT NOT NULL DEFAULT '16:9',
+              fps INTEGER NOT NULL DEFAULT 30,
+              bgm_asset_id TEXT,
+              bgm_volume REAL NOT NULL DEFAULT 0.35,
+              subtitles_enabled INTEGER NOT NULL DEFAULT 1,
+              status TEXT NOT NULL DEFAULT 'DRAFT',
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              FOREIGN KEY (bgm_asset_id) REFERENCES media_assets(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_video_projects_status ON video_projects(status);
+            CREATE INDEX IF NOT EXISTS idx_video_projects_updated ON video_projects(updated_at);
+
+            CREATE TABLE IF NOT EXISTS video_characters (
+              id TEXT PRIMARY KEY,
+              project_id TEXT,
+              name TEXT NOT NULL,
+              title TEXT NOT NULL DEFAULT '',
+              role TEXT NOT NULL DEFAULT 'Lead',
+              voice_style TEXT NOT NULL DEFAULT 'Natural Malayalam / English',
+              bio TEXT NOT NULL DEFAULT '',
+              color_hex TEXT NOT NULL DEFAULT '#06B6D4',
+              reference_image_asset_id TEXT,
+              default_prompt TEXT NOT NULL DEFAULT '',
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              FOREIGN KEY (project_id) REFERENCES video_projects(id) ON DELETE SET NULL,
+              FOREIGN KEY (reference_image_asset_id) REFERENCES media_assets(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_video_characters_project ON video_characters(project_id);
+
+            CREATE TABLE IF NOT EXISTS video_scenes (
+              id TEXT PRIMARY KEY,
+              project_id TEXT NOT NULL,
+              scene_index INTEGER NOT NULL,
+              title TEXT NOT NULL,
+              duration_sec REAL NOT NULL DEFAULT 5.0,
+              narration_ml TEXT NOT NULL DEFAULT '',
+              narration_en TEXT NOT NULL DEFAULT '',
+              dialogue_json TEXT NOT NULL DEFAULT '[]',
+              visual_prompt TEXT NOT NULL DEFAULT '',
+              camera_motion TEXT NOT NULL DEFAULT 'CINEMATIC_PAN',
+              character_ids_json TEXT NOT NULL DEFAULT '[]',
+              mood_color_hex TEXT NOT NULL DEFAULT '#0EA5E9',
+              status TEXT NOT NULL DEFAULT 'PLANNED',
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              FOREIGN KEY (project_id) REFERENCES video_projects(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_video_scenes_project_idx ON video_scenes(project_id, scene_index);
+
+            CREATE TABLE IF NOT EXISTS video_pipeline_jobs (
+              id TEXT PRIMARY KEY,
+              project_id TEXT,
+              job_type TEXT NOT NULL CHECK (job_type IN ('story_plan','scene_render','project_export','legacy_render')),
+              status TEXT NOT NULL DEFAULT 'QUEUED',
+              progress_percent INTEGER NOT NULL DEFAULT 0,
+              current_step TEXT NOT NULL DEFAULT 'Queued',
+              output_asset_id TEXT,
+              output_url TEXT,
+              error TEXT,
+              params_json TEXT NOT NULL DEFAULT '{}',
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              completed_at INTEGER,
+              FOREIGN KEY (project_id) REFERENCES video_projects(id) ON DELETE SET NULL,
+              FOREIGN KEY (output_asset_id) REFERENCES media_assets(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_video_pipeline_jobs_project ON video_pipeline_jobs(project_id);
+            CREATE INDEX IF NOT EXISTS idx_video_pipeline_jobs_status ON video_pipeline_jobs(status);
+
+            CREATE TABLE IF NOT EXISTS video_exports (
+              id TEXT PRIMARY KEY,
+              project_id TEXT NOT NULL,
+              job_id TEXT,
+              file_name TEXT NOT NULL,
+              url TEXT NOT NULL,
+              thumbnail_url TEXT,
+              duration_sec REAL NOT NULL,
+              resolution TEXT NOT NULL,
+              fps INTEGER NOT NULL,
+              file_size_bytes INTEGER NOT NULL DEFAULT 0,
+              subtitle_format TEXT NOT NULL DEFAULT 'ass_libass_malayalam',
+              bgm_mixed INTEGER NOT NULL DEFAULT 1,
+              created_at INTEGER NOT NULL,
+              FOREIGN KEY (project_id) REFERENCES video_projects(id) ON DELETE CASCADE,
+              FOREIGN KEY (job_id) REFERENCES video_pipeline_jobs(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_video_exports_project ON video_exports(project_id);
+            CREATE INDEX IF NOT EXISTS idx_video_exports_created ON video_exports(created_at);
+          `);
+        },
+      },
     ];
   }
 }

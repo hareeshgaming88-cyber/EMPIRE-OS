@@ -20,7 +20,7 @@ export const ConsentModal: React.FC<ConsentModalProps> = ({
   const isHighRisk = consent.risk_level === "high";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
       <div className={`relative w-full max-w-lg overflow-hidden rounded-xl border ${
         isHighRisk ? "border-rose-500/50 shadow-[0_0_40px_rgba(244,63,94,0.25)]" : "border-cyan-500/50 shadow-[0_0_40px_rgba(6,182,212,0.25)]"
       } bg-slate-900/95 p-6 text-slate-100`}>

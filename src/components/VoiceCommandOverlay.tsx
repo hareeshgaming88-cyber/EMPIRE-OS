@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { QICInteractionResponse } from "../../core/qic";
 import { MainAiParticleFace, AiFaceState } from "./MainAiParticleFace";
+import { jarvisNeuralVoice } from "../services/jarvisNeuralVoice";
 
 interface VoiceCommandOverlayProps {
   isOpen: boolean;
@@ -318,20 +319,28 @@ export const VoiceCommandOverlay: React.FC<VoiceCommandOverlayProps> = ({
         );
       }
 
-      // Vocalize response via Web Speech Synthesis if not muted
-      if (!speechMuted && qicResult.spokenReplyText && "speechSynthesis" in window) {
+      // Vocalize response via Gemini Neural Voice if not muted
+      if (!speechMuted && qicResult.spokenReplyText) {
+        const msgId = `qic-${Date.now()}`;
         setVoiceState("SPEAKING");
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(qicResult.spokenReplyText);
-        utterance.rate = 1.05;
-        utterance.pitch = 0.95;
-        utterance.onend = () => {
-          setVoiceState("SUCCESS");
-        };
-        utterance.onerror = () => {
-          setVoiceState("SUCCESS");
-        };
-        window.speechSynthesis.speak(utterance);
+        let started = false;
+        let unsubscribe: () => void = () => {};
+        unsubscribe = jarvisNeuralVoice.subscribe((snap) => {
+          if (snap.activeMessageId === msgId && snap.phase !== "idle") {
+            started = true;
+          } else if (started && snap.phase === "idle") {
+            unsubscribe();
+            setVoiceState((curr) => (curr === "SPEAKING" ? "SUCCESS" : curr));
+          } else if (started && snap.activeMessageId !== msgId) {
+            unsubscribe();
+          }
+        });
+        void jarvisNeuralVoice.speak({
+          messageId: msgId,
+          text: qicResult.spokenReplyText,
+          language: "auto",
+          force: true,
+        });
       }
     } catch (err: any) {
       setVoiceState("ERROR");
@@ -345,15 +354,11 @@ export const VoiceCommandOverlay: React.FC<VoiceCommandOverlayProps> = ({
       startListening();
     } else {
       stopListening();
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      jarvisNeuralVoice.stop();
     }
     return () => {
       stopAudioMeter();
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      jarvisNeuralVoice.stop();
     };
   }, [isOpen]);
 
@@ -392,7 +397,11 @@ export const VoiceCommandOverlay: React.FC<VoiceCommandOverlayProps> = ({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setSpeechMuted(!speechMuted)}
+              onClick={() => {
+                const nextMuted = !speechMuted;
+                setSpeechMuted(nextMuted);
+                if (nextMuted) jarvisNeuralVoice.stop();
+              }}
               className="p-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-500/40 text-slate-400 hover:text-cyan-300 transition-all min-h-[38px] min-w-[38px] flex items-center justify-center"
               title={speechMuted ? "Unmute Voice Synthesis" : "Mute Voice Synthesis"}
             >
@@ -413,7 +422,8 @@ export const VoiceCommandOverlay: React.FC<VoiceCommandOverlayProps> = ({
             workMode={
               voiceState === "LISTENING" ? "listening" :
               voiceState === "PROCESSING" ? "thinking" :
-              "face"
+              voiceState === "SPEAKING" ? "speaking" :
+              "idle"
             }
             height={240}
             showControls={false}
