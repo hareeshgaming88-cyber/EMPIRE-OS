@@ -730,7 +730,7 @@ export const CyberpunkDesktopOs: React.FC<{
   const [timeStr, setTimeStr] = useState<string>("");
   const [healthScore, setHealthScore] = useState<number>(100);
   const [incidents, setIncidents] = useState<HealingIncident[]>([]);
-  const [, setHighestZ] = useState<number>(110);
+  const highestZRef = useRef<number>(110);
   const [isMobile, setIsMobile] = useState<boolean>(
     typeof window !== "undefined" ? window.innerWidth < 768 : false
   );
@@ -777,6 +777,7 @@ export const CyberpunkDesktopOs: React.FC<{
     appName: string;
     onApprove: () => void;
   } | null>(null);
+  const [windowReloadEpochs, setWindowReloadEpochs] = useState<Record<string, number>>({});
 
   const navigateFromJarvisRef = useRef<(target: string) => void>(() => {});
   const requestConsentRef = useRef<
@@ -894,21 +895,18 @@ export const CyberpunkDesktopOs: React.FC<{
     }
     setShowAllToolsDrawer(false);
     setShowSystemSettingsModal(false);
-    setHighestZ((prev) => {
-      const nextZ = prev + 1;
-      setWindows((wMap) => {
-        if (!wMap[id]) return wMap;
-        return {
-          ...wMap,
-          [id]: {
-            ...wMap[id],
-            isOpen: true,
-            isMinimized: false,
-            zIndex: nextZ,
-          },
-        };
-      });
-      return nextZ;
+    const nextZ = ++highestZRef.current;
+    setWindows((wMap) => {
+      if (!wMap[id]) return wMap;
+      return {
+        ...wMap,
+        [id]: {
+          ...wMap[id],
+          isOpen: true,
+          isMinimized: false,
+          zIndex: nextZ,
+        },
+      };
     });
     if (isMobile) {
       window.setTimeout(() => {
@@ -917,6 +915,17 @@ export const CyberpunkDesktopOs: React.FC<{
       }, 60);
     }
   }, [openSystemSettingsAt, isMobile]);
+
+  const reloadModuleWindow = useCallback((rawTarget: string) => {
+    const mappedId = resolveWindowId(rawTarget);
+    if (!mappedId) return;
+    focusWindow(mappedId);
+    setHudStatus(`CODE PATCH VERIFIED • RELOADING ${mappedId.toUpperCase()}`);
+    setWindowReloadEpochs((epochs) => ({
+      ...epochs,
+      [mappedId]: (epochs[mappedId] || 0) + 1,
+    }));
+  }, [focusWindow]);
 
   navigateFromJarvisRef.current = (rawTarget: string) => {
     const sysTarget = resolveSystemSettingsTarget(rawTarget);
@@ -1035,6 +1044,7 @@ export const CyberpunkDesktopOs: React.FC<{
         return (
           <NormalAppChat
             onNavigateToModule={(tab) => navigateFromJarvisRef.current(tab)}
+            onReloadModule={reloadModuleWindow}
             onRequestConsent={(consent, appName, onApprove) =>
               requestConsentRef.current(consent, appName, onApprove)
             }
@@ -1781,7 +1791,9 @@ export const CyberpunkDesktopOs: React.FC<{
                           tabKey={win.healthKey}
                           onReset={() => clearTabCrash(win.healthKey)}
                         >
-                          {renderWindowContent(win.id)}
+                          <React.Fragment key={`${win.id}-${windowReloadEpochs[win.id] || 0}`}>
+                            {renderWindowContent(win.id)}
+                          </React.Fragment>
                         </ErrorBoundary>
                       </div>
                     </div>
@@ -1866,7 +1878,9 @@ export const CyberpunkDesktopOs: React.FC<{
                       tabKey={win.healthKey}
                       onReset={() => clearTabCrash(win.healthKey)}
                     >
-                      {renderWindowContent(win.id)}
+                      <React.Fragment key={`${win.id}-${windowReloadEpochs[win.id] || 0}`}>
+                        {renderWindowContent(win.id)}
+                      </React.Fragment>
                     </ErrorBoundary>
                   </div>
                 </div>

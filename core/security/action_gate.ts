@@ -596,6 +596,30 @@ export class KernelActionGate {
       };
     }
 
+    if (action === "apply_patch") {
+      const normalizedPath = targetPath.replace(/[\\]+/g, "/").replace(/^\.\/+/, "");
+      if (!/^(src|server)\/.+\.(ts|tsx)$/i.test(normalizedPath)) {
+        return {
+          status: "BLOCKED",
+          category: "PERMANENTLY_BLOCKED",
+          requiresConfirmation: false,
+          riskLevel: "CRITICAL",
+          requiredScope: "system.file_modify",
+          reason: "Code patches are restricted to TypeScript source files under src/ and server/.",
+          warningMessage: "Blocked code patch outside the permitted source directories.",
+        };
+      }
+      return {
+        status: "CONFIRMATION_REQUIRED",
+        category: "SYSTEM_FILE_MODIFICATION",
+        requiresConfirmation: true,
+        riskLevel: "CRITICAL",
+        requiredScope: "system.file_modify",
+        reason: `Code patch to '${normalizedPath}' requires explicit UI approval.`,
+        warningMessage: `Jarvis proposes a code patch to '${normalizedPath}'. Review the diff and approve in the UI before applying.`,
+      };
+    }
+
     if (FILE_MODIFICATION_OPS.has(action) || isSystemFilePath(targetPath)) {
       return {
         status: "CONFIRMATION_REQUIRED",

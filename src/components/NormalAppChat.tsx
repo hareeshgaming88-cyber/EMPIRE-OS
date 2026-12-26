@@ -84,6 +84,7 @@ export interface ChatMessage {
 
 interface NormalAppChatProps {
   onNavigateToModule?: (tab: string) => void;
+  onReloadModule?: (tab: string) => void;
   onOpenVoice?: () => void;
   currentPlan?: MasterPlan | null;
   isAiProcessing?: boolean;
@@ -167,6 +168,7 @@ function formatDuration(seconds: number): string {
 
 export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   onNavigateToModule,
+  onReloadModule,
   onOpenVoice,
   currentPlan,
   isAiProcessing,
@@ -186,6 +188,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   const [waveBars, setWaveBars] = useState<number[]>(() => new Array(WAVE_BAR_COUNT).fill(14));
   const [isCommandSwitching, setIsCommandSwitching] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [codePatchStatuses, setCodePatchStatuses] = useState<Record<string, string>>({});
   const [voiceState, setVoiceState] = useState<JarvisVoiceSnapshot>(() =>
     jarvisNeuralVoice.getSnapshot()
   );
@@ -417,6 +420,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
         (cmd.action && cmd.action !== "open" && cmd.action !== "navigate" && cmd.action !== "run_diagnostics" && cmd.action !== "generate_video");
 
       const runApprovedCommand = () => {
+        if (cmd.action === "apply_patch" && cmd.data?.codeRepairProposal) return;
         if (isActionDirective) {
           dispatchTabAction({
             target: navTarget,
@@ -441,7 +445,10 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
       };
 
       // STRICT RUNTIME SAFETY GATE: Never execute destructive, file-modifying, or sensitive actions without explicit UI approval
-      const pendingConsent: UserConsentRequest | null = data.pendingConfirmation
+      const isCodeRepairProposal = Boolean(cmd.data?.codeRepairProposal);
+      const pendingConsent: UserConsentRequest | null = isCodeRepairProposal
+        ? null
+        : data.pendingConfirmation
         ? {
             text: data.pendingConfirmation.text,
             scopes: data.pendingConfirmation.scopes || [cmd.requiredScope || `${navTarget}.${cmd.action}`],
@@ -773,6 +780,60 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     });
   };
 
+  const approveCodePatch = async (
+    messageId: string,
+    proposal: { proposalId: string; moduleKey: string }
+  ) => {
+    if (
+      codePatchStatuses[messageId] === "Applying and verifying..." ||
+      codePatchStatuses[messageId]?.startsWith("Verified successfully.")
+    ) return;
+    setCodePatchStatuses((statuses) => ({ ...statuses, [messageId]: "Applying and verifying..." }));
+    try {
+      const consentResponse = await fetch("/api/audit/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app_id: proposal.moduleKey,
+          capability: "system.file_modify",
+          decision: "approved",
+          user: "ui-operator",
+        }),
+      });
+      const consent = await consentResponse.json();
+      if (!consentResponse.ok || typeof consent.capabilityToken !== "string") {
+        throw new Error(consent.error || "Could not obtain an approval token.");
+      }
+
+      const patchResponse = await fetch("/api/system/apply-patch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          proposalId: proposal.proposalId,
+          consentToken: consent.capabilityToken,
+        }),
+      });
+      const result = await patchResponse.json();
+      if (!patchResponse.ok || !result.success) {
+        const status = result.status === "REVERTED" ? "Patch failed verification and was reverted." : "";
+        const verificationOutput =
+          typeof result.verification?.output === "string" ? result.verification.output.trim().slice(-2500) : "";
+        throw new Error([status || result.error || "Patch application failed.", verificationOutput].filter(Boolean).join("\n"));
+      }
+
+      setCodePatchStatuses((statuses) => ({
+        ...statuses,
+        [messageId]: `Verified successfully. Backup: ${result.backupPath}`,
+      }));
+      onReloadModule?.(proposal.moduleKey);
+    } catch (error: any) {
+      setCodePatchStatuses((statuses) => ({
+        ...statuses,
+        [messageId]: error?.message || "Patch application failed.",
+      }));
+    }
+  };
+
   const clearChat = () => {
     jarvisNeuralVoice.stop();
     setVoiceStatusNote(null);
@@ -986,6 +1047,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
               const isUser = m.sender === "user";
               const isSpeaking = speakingMessageId === m.id;
               const isCopied = copiedMessageId === m.id;
+              const codeRepairProposal = m.dispatchedTo?.data?.codeRepairProposal;
 
               return (
                 <div
@@ -1096,18 +1158,66 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                               {m.dispatchedTo.moduleName}
                             </span>
                           </div>
-                          <span className="text-[11px] text-emerald-400 flex items-center gap-1 shrink-0">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {m.dispatchedTo.action && m.dispatchedTo.action !== "open" && m.dispatchedTo.action !== "navigate"
-                              ? `Action: ${m.dispatchedTo.action}`
-                              : "Opened"}
-                          </span>
+                          {codeRepairProposal ? (
+                            <span className="text-[11px] text-amber-300 shrink-0">Approval required</span>
+                          ) : (
+                            <span className="text-[11px] text-emerald-400 flex items-center gap-1 shrink-0">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {m.dispatchedTo.action && m.dispatchedTo.action !== "open" && m.dispatchedTo.action !== "navigate"
+                                ? `Action: ${m.dispatchedTo.action}`
+                                : "Opened"}
+                            </span>
+                          )}
                         </div>
 
                         {m.dispatchedTo.summary && (
                           <p className="text-xs text-slate-400 leading-relaxed">
                             {m.dispatchedTo.summary}
                           </p>
+                        )}
+
+                        {codeRepairProposal && (
+                          <div className="space-y-2 rounded-lg border border-amber-400/40 bg-amber-950/20 p-3">
+                            <p className="text-xs font-semibold text-amber-200">
+                              Proposed file: <code className="font-mono">{codeRepairProposal.path}</code>
+                            </p>
+                            <p className="text-xs text-slate-300">
+                              {codeRepairProposal.summary} The original file will be backed up; a failed TypeScript check restores it.
+                            </p>
+                            <details className="text-xs text-slate-300">
+                              <summary className="cursor-pointer text-cyan-200">Review proposed code change</summary>
+                              {Array.isArray(codeRepairProposal.patches) && codeRepairProposal.patches.map(
+                                (patch: { find: string; replace: string }, index: number) => (
+                                  <div key={`${m.id}-patch-${index}`} className="mt-2 grid gap-2">
+                                    <pre className="max-h-40 overflow-auto rounded bg-black/40 p-2 text-rose-200">
+                                      {patch.find}
+                                    </pre>
+                                    <pre className="max-h-40 overflow-auto rounded bg-black/40 p-2 text-emerald-200">
+                                      {patch.replace}
+                                    </pre>
+                                  </div>
+                                )
+                              )}
+                            </details>
+                            <button
+                              type="button"
+                              disabled={
+                                codePatchStatuses[m.id] === "Applying and verifying..." ||
+                                codePatchStatuses[m.id]?.startsWith("Verified successfully.")
+                              }
+                              onClick={() => void approveCodePatch(m.id, codeRepairProposal)}
+                              className="rounded-lg border border-amber-300/60 bg-amber-500/20 px-3 py-2 font-semibold text-amber-100 hover:bg-amber-500/35 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {codePatchStatuses[m.id] === "Applying and verifying..."
+                                ? "Applying and verifying..."
+                                : "Approve Code Patch"}
+                            </button>
+                            {codePatchStatuses[m.id] && (
+                              <p role="status" className="text-xs text-cyan-100">
+                                {codePatchStatuses[m.id]}
+                              </p>
+                            )}
+                          </div>
                         )}
 
                         {m.dispatchedTo.data?.job?.videoUrl && (
@@ -1133,7 +1243,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                           </div>
                         )}
 
-                        {m.dispatchedTo.module && (
+                        {m.dispatchedTo.module && !codeRepairProposal && (
                           <button
                             type="button"
                             onClick={() => onNavigateToModule?.(m.dispatchedTo!.module)}

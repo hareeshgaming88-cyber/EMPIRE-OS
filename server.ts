@@ -1,6 +1,7 @@
 import express from "express";
 import fs from "fs";
 import path from "path";
+import { spawnSync } from "child_process";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
@@ -64,6 +65,13 @@ import { repoIntelligenceService } from "./core/repo_intelligence/repo_intellige
 import { runRepoIntelligenceTestSuite } from "./tests/repo_intelligence_suite";
 import { autonomousMaintenanceEngine } from "./core/maintenance/maintenance_engine";
 import { runMaintenanceEngineTestSuite } from "./tests/maintenance_engine_suite";
+import {
+  applyExactCodePatches,
+  consumeCodeRepairProposal,
+  getCodeRepairProposal,
+  readSystemSourceFile,
+  resolveSystemSourceFile,
+} from "./server/system_code_repair";
 import { videoRenderingEngine } from "./core/vision/video_rendering_engine";
 import { videoStudioStore } from "./core/vision/video_studio_store";
 import { malayalamStoryPlanner } from "./core/vision/malayalam_story_planner";
@@ -156,6 +164,30 @@ function resolveServerBind(): { port: number; host: string } {
 }
 
 const { port: PORT, host: HOST } = resolveServerBind();
+
+function isLocalOperatorRequest(req: express.Request): boolean {
+  const remoteAddress = req.socket.remoteAddress || "";
+  const normalizedAddress = remoteAddress.startsWith("::ffff:")
+    ? remoteAddress.slice("::ffff:".length)
+    : remoteAddress;
+  const isLoopback =
+    normalizedAddress === "127.0.0.1" ||
+    normalizedAddress === "::1" ||
+    normalizedAddress === "localhost";
+  if (!isLoopback) return false;
+
+  const origin = req.get("origin");
+  if (!origin) return true;
+  try {
+    const originUrl = new URL(origin);
+    const requestUrl = new URL(`http://${req.get("host") || ""}`);
+    const requestHostname = requestUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(requestHostname);
+    return isLocalHost && originUrl.host.toLowerCase() === requestUrl.host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 // Lazy initialization of Gemini client
 let aiClient: GoogleGenAI | null = null;
@@ -903,6 +935,173 @@ async function startServer() {
   // =========================================================================
   // AUTONOMOUS SELF-INSTALLING & TOOL-BUILDING APIS (Action Gate protected)
   // =========================================================================
+
+  app.post("/api/system/read-file", (req, res) => {
+    if (!isLocalOperatorRequest(req)) {
+      res.status(403).json({ success: false, error: "Source inspection is restricted to the local operator." });
+      return;
+    }
+    try {
+      const source = readSystemSourceFile(req.body?.path);
+      res.json({ success: true, ...source });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err?.message || "Unable to read the requested source file." });
+    }
+  });
+
+  app.post("/api/system/apply-patch", (req, res) => {
+    let targetPath: string | undefined;
+    let backupPath: string | undefined;
+    if (!isLocalOperatorRequest(req)) {
+      res.status(403).json({ success: false, error: "Code patches are restricted to the local operator." });
+      return;
+    }
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const proposalId = body.proposalId;
+      const consentToken = String(
+        body.consentToken || body.consent_token || req.headers["x-consent-token"] || ""
+      ).trim();
+
+      if (typeof proposalId !== "string" || !proposalId.trim()) {
+        res.status(400).json({ success: false, error: "proposalId is required." });
+        return;
+      }
+      if (!consentToken.startsWith("CAP.")) {
+        res.status(403).json({ success: false, status: "CONFIRMATION_REQUIRED", error: "A UI-approved capability token is required." });
+        return;
+      }
+
+      const proposal = getCodeRepairProposal(proposalId);
+      if (!proposal) {
+        res.status(404).json({ success: false, status: "EXPIRED", error: "The code repair proposal is missing or expired. Ask Jarvis to prepare it again." });
+        return;
+      }
+      const target = resolveSystemSourceFile(proposal.path);
+      const patchGate = actionGate.classifyUiCommand({
+        actionType: "MODULE_DIRECTIVE",
+        target: proposal.moduleKey,
+        action: "apply_patch",
+        parameters: { path: proposal.path },
+      });
+      if (patchGate.status !== "CONFIRMATION_REQUIRED") {
+        res.status(403).json({ success: false, status: patchGate.status, error: patchGate.reason });
+        return;
+      }
+      const gate = actionGate.evaluateToolExecution(
+        "file_manager",
+        { operation: "apply_patch", path: proposal.path },
+        consentToken
+      );
+      if (gate.status !== "ALLOW") {
+        res.status(403).json({
+          success: false,
+          status: gate.status,
+          error: gate.reason,
+          confirmationDetails: {
+            requiredScope: gate.requiredScope,
+            riskLevel: gate.riskLevel,
+            category: gate.category,
+            warningMessage: gate.warningMessage || gate.reason,
+          },
+        });
+        return;
+      }
+
+      const verifiedConsent = kmsDefenseService.verifyCapabilityToken(consentToken, "system.file_modify");
+      if (
+        !verifiedConsent.valid ||
+        verifiedConsent.payload?.scopes.length !== 1 ||
+        verifiedConsent.payload.scopes[0] !== "system.file_modify"
+      ) {
+        res.status(403).json({ success: false, status: "BLOCKED", error: "Consent must grant only the code-patch scope." });
+        return;
+      }
+
+      const localTsc = path.join(
+        process.cwd(),
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "tsc.cmd" : "tsc"
+      );
+      if (!fs.existsSync(localTsc)) {
+        res.status(503).json({
+          success: false,
+          status: "VERIFIER_UNAVAILABLE",
+          error: "The project-local TypeScript compiler is unavailable; the patch was not applied.",
+        });
+        return;
+      }
+
+      kmsDefenseService.revokeToken(verifiedConsent.payload.nonce);
+      const approvedProposal = consumeCodeRepairProposal(proposalId);
+      if (!approvedProposal) {
+        res.status(409).json({ success: false, status: "EXPIRED", error: "The code repair proposal was already used or expired." });
+        return;
+      }
+      const originalSource = fs.readFileSync(target, "utf8");
+      const repairedSource = applyExactCodePatches(originalSource, approvedProposal.patches);
+      if (repairedSource === originalSource) {
+        res.status(400).json({ success: false, error: "The patch does not change the source file." });
+        return;
+      }
+
+      backupPath = `${target}.${Date.now()}.bak`;
+      fs.copyFileSync(target, backupPath, fs.constants.COPYFILE_EXCL);
+      targetPath = target;
+      fs.writeFileSync(target, repairedSource, "utf8");
+
+      const tscCommand =
+        process.platform === "win32"
+          ? `pushd "${process.cwd()}" && npx --no-install tsc --noEmit && popd`
+          : "npx --no-install tsc --noEmit";
+      const compilation = spawnSync(tscCommand, {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        timeout: 120000,
+        shell: true,
+        windowsHide: true,
+      });
+      const passed = !compilation.error && compilation.status === 0;
+      if (!passed) {
+        fs.copyFileSync(backupPath, target);
+        res.status(422).json({
+          success: false,
+          status: "REVERTED",
+          backupPath: path.relative(process.cwd(), backupPath).split(path.sep).join("/"),
+          verification: {
+            passed: false,
+            command: "npx --no-install tsc --noEmit",
+            output: `${compilation.stdout || ""}\n${compilation.stderr || ""}${compilation.error ? `\n${compilation.error.message}` : ""}`.slice(-12000),
+          },
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        status: "VERIFIED",
+        backupPath: path.relative(process.cwd(), backupPath).split(path.sep).join("/"),
+        verification: { passed: true, command: "npx --no-install tsc --noEmit" },
+      });
+    } catch (err: any) {
+      if (targetPath && backupPath && fs.existsSync(backupPath)) {
+        try {
+          fs.copyFileSync(backupPath, targetPath);
+        } catch (rollbackError: any) {
+          res.status(500).json({
+            success: false,
+            status: "ROLLBACK_FAILED",
+            error: err?.message || "Patch failed.",
+            rollbackError: rollbackError?.message || "Unable to restore the backup.",
+            backupPath: path.relative(process.cwd(), backupPath).split(path.sep).join("/"),
+          });
+          return;
+        }
+      }
+      res.status(400).json({ success: false, status: "FAILED", error: err?.message || "Patch failed." });
+    }
+  });
 
   // API: Install an npm/pip package (runs child_process.exec, returns installation logs)
   app.post("/api/system/install-package", async (req, res) => {

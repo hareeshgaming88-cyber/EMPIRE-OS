@@ -14,6 +14,8 @@ export interface OllamaRouteRequest {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  timeoutMs?: number;
+  localOnly?: boolean;
 }
 
 export interface OllamaRouteResponse {
@@ -97,6 +99,50 @@ export class OllamaRouter {
 
     const model = req.model || this.defaultModel;
     let lastError = `Ollama daemon unreachable at ${this.endpoint}`;
+    if (req.localOnly) {
+      try {
+        const hostname = new URL(this.endpoint).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        const isLoopback =
+          hostname === "localhost" ||
+          hostname === "::1" ||
+          /^127(?:\.\d{1,3}){3}$/.test(hostname);
+        if (!isLoopback) {
+          this.activeQueueLength = Math.max(0, this.activeQueueLength - 1);
+          return {
+            success: false,
+            reachable: false,
+            error: "Local-only inference requires an Ollama endpoint on loopback.",
+            model,
+            source: "LOCAL_FALLBACK_ENGINE",
+            output: "Local-only inference refused a non-loopback Ollama endpoint.",
+            tokensGenerated: 0,
+            durationMs: Date.now() - startTime,
+            workload: {
+              queueLength: this.activeQueueLength,
+              cpuLoadPercent: 0,
+              memoryAllocatedMb: 0,
+            },
+          };
+        }
+      } catch {
+        this.activeQueueLength = Math.max(0, this.activeQueueLength - 1);
+        return {
+          success: false,
+          reachable: false,
+          error: "Local-only inference requires a valid loopback Ollama endpoint.",
+          model,
+          source: "LOCAL_FALLBACK_ENGINE",
+          output: "Local-only inference refused an invalid Ollama endpoint.",
+          tokensGenerated: 0,
+          durationMs: Date.now() - startTime,
+          workload: {
+            queueLength: this.activeQueueLength,
+            cpuLoadPercent: 0,
+            memoryAllocatedMb: 0,
+          },
+        };
+      }
+    }
 
     // Re-check daemon reachability when currently marked offline
     if (!this.isOllamaReachable) {
@@ -106,7 +152,8 @@ export class OllamaRouter {
     // Attempt real Ollama daemon generation
     if (this.isOllamaReachable) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const timeoutMs = Math.max(1000, Math.min(60000, req.timeoutMs ?? 8000));
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const res = await fetch(`${this.endpoint}/api/generate`, {
           method: "POST",
