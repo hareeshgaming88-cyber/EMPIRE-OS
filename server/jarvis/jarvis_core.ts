@@ -4,11 +4,13 @@ import { eventBusService, LogLevel } from "../event_bus_service";
 import { ollamaRouter, OllamaRouteResponse } from "./ollama_router";
 import { actionGate, JARVIS_SAFETY_POLICY_PROMPT } from "../../core/security/action_gate";
 import { kmsDefenseService } from "../../core/kms_defense_service";
+import { toolRegistry } from "../../core/tools";
+import { aiProviderManager } from "../../core/ai_provider_manager";
 
 export interface ConnectedModule {
   id: string;
   name: string;
-  category: "game_engine" | "figma_bridge" | "app_builder" | "security" | "telemetry";
+  category: "game_engine" | "figma_bridge" | "app_builder" | "security" | "telemetry" | "self_install";
   status: "ONLINE" | "BUSY" | "STANDBY";
   lastPingMs: number;
   eventSubscriptions: string[];
@@ -16,7 +18,7 @@ export interface ConnectedModule {
 
 export interface JarvisCommandIntent {
   rawCommand: string;
-  targetModule: "game_engine" | "figma_bridge" | "app_builder" | "security" | "broadcast";
+  targetModule: "game_engine" | "figma_bridge" | "app_builder" | "security" | "broadcast" | "self_install";
   action: string;
   parameters: Record<string, any>;
   aiRouting: "OLLAMA_LOCAL" | "GEMINI_CLOUD" | "HYBRID";
@@ -26,9 +28,10 @@ export interface JarvisCommandExecutionResult {
   executionId: string;
   timestamp: string;
   command: string;
-  status: "EXECUTED" | "CONFIRMATION_REQUIRED" | "BLOCKED";
+  status: "EXECUTED" | "CONFIRMATION_REQUIRED" | "BLOCKED" | "FAILED";
   intent: JarvisCommandIntent;
   aiResponse: OllamaRouteResponse;
+  capabilityResult?: any;
   confirmationDetails?: {
     requiredScope: string;
     riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
@@ -93,6 +96,14 @@ export class JarvisCore {
         status: "ONLINE",
         lastPingMs: 9,
         eventSubscriptions: ["security.kms_rotate", "security.audit_ports", "security.isolate_process"],
+      },
+      {
+        id: "mod-toolsmith",
+        name: "Autonomous Self-Installer & Tool Smith",
+        category: "self_install",
+        status: "ONLINE",
+        lastPingMs: 11,
+        eventSubscriptions: ["system.install_package", "system.create_tool", "system.self_install_tool"],
       },
     ];
 
@@ -218,12 +229,142 @@ export class JarvisCore {
       }
     }
 
-    // 3. Route via Local AI (Ollama) with strict safety policy prompt
-    const aiResponse = await ollamaRouter.routeWorkload({
-      prompt: rawCommand,
-      systemPrompt: `You are JARVIS Core in Empire OS.\n${JARVIS_SAFETY_POLICY_PROMPT}\n\nProcess this directive for the ${intent.targetModule} module: ${intent.action}. Return concise tactical instructions.`,
-      temperature: 0.2,
-    });
+    // 3. Autonomous Self-Installing & Tool-Building intents execute through toolRegistry after gate approval
+    if (intent.targetModule === "self_install") {
+      const toolName =
+        intent.action === "install_package"
+          ? "install_package"
+          : intent.action === "create_tool"
+          ? "create_tool"
+          : "self_install_tool";
+      const toolParams = {
+        ...intent.parameters,
+        ...(consentToken ? { consentToken } : {}),
+      };
+      const toolResult = await toolRegistry.executeTool(toolName, toolParams, { consentToken });
+
+      if (toolResult.status === "CONFIRMATION_REQUIRED") {
+        const warningMessage = toolResult.confirmationDetails?.warningMessage || toolResult.summary;
+        const pendingResult: JarvisCommandExecutionResult = {
+          executionId,
+          timestamp: new Date().toISOString(),
+          command: rawCommand,
+          status: "CONFIRMATION_REQUIRED",
+          intent,
+          confirmationDetails: {
+            requiredScope: toolResult.confirmationDetails?.requiredScope || gate.requiredScope,
+            riskLevel: (toolResult.confirmationDetails?.riskLevel as any) || gate.riskLevel,
+            category: gate.category,
+            warningMessage,
+          },
+          aiResponse: {
+            success: false,
+            model: "empire-action-gate-v2",
+            source: "LOCAL_FALLBACK_ENGINE",
+            output: `[APPROVAL REQUIRED — ${gate.riskLevel}] ${warningMessage}\nScope: ${gate.requiredScope}\nNo action was executed. Confirm in the UI to proceed.`,
+            tokensGenerated: 0,
+            durationMs: Date.now() - startTime,
+            workload: { queueLength: 0, cpuLoadPercent: 0, memoryAllocatedMb: 0 },
+          },
+          eventBusAck: { eventId: "awaiting-ui-confirmation", success: false, routedTo: [] },
+          durationMs: Date.now() - startTime,
+        };
+        this.executionHistory.unshift(pendingResult);
+        if (this.executionHistory.length > 50) this.executionHistory.pop();
+        return pendingResult;
+      }
+
+      const capabilityOk = toolResult.status === "SUCCESS";
+      const aiResponse: OllamaRouteResponse = {
+        success: capabilityOk,
+        model: "empire-self-installer-v1",
+        source: "LOCAL_FALLBACK_ENGINE",
+        output: toolResult.summary,
+        tokensGenerated: Math.max(8, toolResult.summary.split(/\s+/).length),
+        durationMs: toolResult.durationMs,
+        workload: { queueLength: 0, cpuLoadPercent: 0, memoryAllocatedMb: 0 },
+      };
+      const busAck = await eventBusService.publishEvent({
+        id: `evt-jarvis-self-install-${Date.now()}`,
+        type: `system.${intent.action}`,
+        source_agent: "JARVIS_SELF_INSTALLER",
+        payload: JSON.stringify({
+          executionId,
+          directive: intent.action,
+          parameters: intent.parameters,
+          tool: toolName,
+          toolStatus: toolResult.status,
+          summary: toolResult.summary,
+          timestamp: new Date().toISOString(),
+        }),
+        metadata: {
+          routed_by: "JARVIS_CORE",
+          capability: toolName,
+          action_gate_status: gate.status,
+        },
+      });
+      const result: JarvisCommandExecutionResult = {
+        executionId,
+        timestamp: new Date().toISOString(),
+        command: rawCommand,
+        status: toolResult.status === "BLOCKED" ? "BLOCKED" : capabilityOk ? "EXECUTED" : "FAILED",
+        intent,
+        aiResponse,
+        capabilityResult: toolResult,
+        eventBusAck: {
+          eventId: busAck.event_id,
+          success: busAck.success,
+          routedTo: ["Autonomous Self-Installer & Tool Smith"],
+        },
+        durationMs: Date.now() - startTime,
+      };
+      this.executionHistory.unshift(result);
+      if (this.executionHistory.length > 50) this.executionHistory.pop();
+      return result;
+    }
+
+    // 4. Route through the selected AI model (Gemini/Groq/OpenRouter) or local Ollama
+    const jarvisSystemPrompt = `You are JARVIS Core in Empire OS.\n${JARVIS_SAFETY_POLICY_PROMPT}\n\nProcess this directive for the ${intent.targetModule} module: ${intent.action}. Return concise tactical instructions.`;
+    let aiResponse: OllamaRouteResponse | null = null;
+    if (forcedRouting === "GEMINI_CLOUD" || forcedRouting === "HYBRID") {
+      try {
+        const inference = await aiProviderManager.executeInference({
+          prompt: rawCommand,
+          systemPrompt: jarvisSystemPrompt,
+          temperature: 0.2,
+        });
+        if (inference.available !== false && inference.text.trim()) {
+          const source: OllamaRouteResponse["source"] =
+            inference.providerUsed === "openrouter"
+              ? "OPENROUTER"
+              : inference.providerUsed === "groq_lpu"
+              ? "GROQ_LPU"
+              : "GEMINI_CLOUD";
+          aiResponse = {
+            success: true,
+            model: inference.model,
+            source,
+            output: inference.text,
+            tokensGenerated: inference.tokensGenerated,
+            durationMs: inference.latencyMs,
+            workload: {
+              queueLength: 0,
+              cpuLoadPercent: 18,
+              memoryAllocatedMb: 512,
+            },
+          };
+        }
+      } catch (err) {
+        console.warn("[JarvisCore] Selected AI provider failed, falling back to Ollama:", err);
+      }
+    }
+    if (!aiResponse) {
+      aiResponse = await ollamaRouter.routeWorkload({
+        prompt: rawCommand,
+        systemPrompt: jarvisSystemPrompt,
+        temperature: 0.2,
+      });
+    }
 
     // 4. Dispatch to Inter-Module Event Bus
     const eventType = `${intent.targetModule}.${intent.action}`;
@@ -275,6 +416,57 @@ export class JarvisCore {
   private parseIntent(command: string, forcedRouting?: "OLLAMA_LOCAL" | "GEMINI_CLOUD" | "HYBRID"): JarvisCommandIntent {
     const lower = command.toLowerCase();
     const routing = forcedRouting || "OLLAMA_LOCAL";
+
+    // Autonomous self-install / tool-building detection (package install, new React tool component, or both)
+    const genericInstallNames = new Set([
+      "package", "library", "module", "dependency", "the", "a", "an", "and", "for", "tool", "component", "widget", "new", "with", "it",
+    ]);
+    const packageMatch =
+      /\b(?:npm|pip3?|python\s+-m\s+pip)\s+install\s+([@a-z0-9][\w./@-]*)/i.exec(lower) ||
+      /\binstall\s+(?:the\s+|a\s+|an\s+)?(?:npm\s+|pip\s+|python\s+)?(?:package|library|module|dependency)\s+([@a-z0-9][\w./@-]*)/i.exec(lower) ||
+      /\binstall\s+([@a-z0-9][\w./@-]*)/i.exec(lower);
+    const packageName =
+      packageMatch && !genericInstallNames.has(packageMatch[1].toLowerCase()) ? packageMatch[1] : undefined;
+    const wantsInstall =
+      Boolean(packageName) ||
+      /\b(?:npm|pip3?)\s+install\b/i.test(lower) ||
+      /\binstall\s+(?:the\s+|a\s+|an\s+)?(?:package|library|module|dependency)\b/i.test(lower);
+    const wantsToolBuild =
+      /\b(?:create|build|make|generate|forge|add)\b.{0,30}\b(?:tool|component|widget)\b/i.test(lower) ||
+      /\b(?:new|another)\s+(?:tool|component|widget)\b/i.test(lower) ||
+      /\b(?:tool|component|widget)\s+(?:called|named)\b/i.test(lower);
+
+    if (wantsInstall || wantsToolBuild) {
+      const manager = /\b(?:pip3?|python)\b/i.test(lower) ? "pip" : "npm";
+      const namedMatch =
+        /\b(?:tool|component|widget)\s+(?:called|named)\s+["']?([a-zA-Z][a-zA-Z0-9 _-]{1,40})["']?/i.exec(command) ||
+        /\b(?:called|named)\s+["']?([a-zA-Z][a-zA-Z0-9 _-]{1,40})["']?\s+(?:tool|component|widget)/i.exec(command);
+      let toolName = namedMatch ? namedMatch[1].trim() : "";
+      if (!toolName && packageName) {
+        const base = packageName
+          .replace(/^@[^/]+\//, "")
+          .replace(/@.*$/, "")
+          .replace(/[^a-zA-Z0-9]+/g, " ")
+          .trim();
+        if (base) toolName = `${base} tool`;
+      }
+      if (!toolName && wantsToolBuild) toolName = "custom tool";
+
+      const action = wantsInstall && wantsToolBuild ? "self_install_tool" : wantsInstall ? "install_package" : "create_tool";
+      return {
+        rawCommand: command,
+        targetModule: "self_install",
+        action,
+        parameters: {
+          requirement: command,
+          ...(packageName ? { packageName } : {}),
+          manager,
+          ...(toolName ? { name: toolName, toolName } : {}),
+          description: `Built from user request: ${command}`,
+        },
+        aiRouting: routing,
+      };
+    }
 
     if (lower.includes("security") || lower.includes("kms") || lower.includes("audit") || lower.includes("shield") || lower.includes("firewall") || lower.includes("isolate")) {
       return {

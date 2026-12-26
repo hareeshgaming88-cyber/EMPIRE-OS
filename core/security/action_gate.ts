@@ -142,10 +142,21 @@ const SYSTEM_FILE_PATH_PATTERNS: RegExp[] = [
   /kms_keyring|audit_ledger|consents\.jsonl|empire_kernel|action_gate/i,
 ];
 
+export const SELF_INSTALL_MASTER_SCOPE = "system.self_install";
+
+export const SELF_INSTALL_TOOL_NAMES = new Set([
+  "install_package",
+  "create_tool",
+  "self_install_tool",
+]);
+
 const ALWAYS_SENSITIVE_TOOLS = new Set([
   "cyber_countermeasures",
   "network_tunnel_manager",
   "build_application",
+  "install_package",
+  "create_tool",
+  "self_install_tool",
 ]);
 
 const SENSITIVE_BROWSER_ACTIONS = new Set(["click", "type", "submit"]);
@@ -191,6 +202,11 @@ export class KernelActionGate {
       workflow: DEVELOPMENT_WORKFLOW_POLICY,
       runtimeSafety: RUNTIME_SAFETY_POLICY,
       sensitiveTools: Array.from(ALWAYS_SENSITIVE_TOOLS),
+      selfInstallScopes: {
+        master: SELF_INSTALL_MASTER_SCOPE,
+        installPackage: "system.package_install",
+        createTool: "system.tool_create",
+      },
       fileModificationOps: Array.from(FILE_MODIFICATION_OPS),
       destructiveKeywords: DESTRUCTIVE_ACTION_KEYWORDS,
     };
@@ -260,6 +276,52 @@ export class KernelActionGate {
           warningMessage: `Jarvis is requesting to MODIFY '${targetPath || "a file"}' (${op}). Confirm in the UI before executing.`,
         };
       }
+    }
+
+    // 3.5 Autonomous Self-Installing & Tool-Building tools (install packages, write React components)
+    if (tool === "install_package" || tool === "create_tool" || tool === "self_install_tool") {
+      const pkgName = typeof params?.packageName === "string" && params.packageName.trim() ? params.packageName.trim() : "";
+      const manager = params?.manager === "pip" ? "pip" : "npm";
+      const toolLabel =
+        typeof params?.name === "string" && params.name.trim()
+          ? params.name.trim()
+          : typeof params?.toolName === "string" && params.toolName.trim()
+          ? params.toolName.trim()
+          : "custom tool";
+
+      if (tool === "install_package") {
+        return {
+          defaultAllowed: true,
+          category: "SENSITIVE_TOOL",
+          requiresConfirmation: true,
+          riskLevel: "HIGH",
+          requiredScope: "system.package_install",
+          reason: `Package installation${pkgName ? ` of '${pkgName}'` : ""} via ${manager} runs external install scripts and requires explicit UI confirmation.`,
+          warningMessage: `Jarvis wants to install package '${pkgName || "unknown"}' with '${manager} install'. Confirm in the UI before executing.`,
+        };
+      }
+
+      if (tool === "create_tool") {
+        return {
+          defaultAllowed: true,
+          category: "SYSTEM_FILE_MODIFICATION",
+          requiresConfirmation: true,
+          riskLevel: "HIGH",
+          requiredScope: "system.tool_create",
+          reason: `Creating React tool component '${toolLabel}' writes a new file into src/interface/ and registers it in toolRegistry. It requires explicit UI confirmation.`,
+          warningMessage: `Jarvis wants to build and register a new React tool component '${toolLabel}' in src/interface/. Confirm in the UI before executing.`,
+        };
+      }
+
+      return {
+        defaultAllowed: true,
+        category: "SYSTEM_FILE_MODIFICATION",
+        requiresConfirmation: true,
+        riskLevel: "HIGH",
+        requiredScope: SELF_INSTALL_MASTER_SCOPE,
+        reason: `Autonomous self-install & tool build (${pkgName ? `package '${pkgName}', ` : ""}component '${toolLabel}') installs dependencies, writes a React component into src/interface/, registers it and reloads the module. Explicit UI confirmation is required.`,
+        warningMessage: `Jarvis wants to install${pkgName ? ` '${pkgName}'` : " dependencies"} and build a new React tool component '${toolLabel}' automatically. Confirm in the UI before executing.`,
+      };
     }
 
     // 4. Always-sensitive tools (cyber_countermeasures, network_tunnel_manager, build_application)
@@ -377,11 +439,14 @@ export class KernelActionGate {
 
     if (classification.requiresConfirmation) {
       const token = typeof consentToken === "string" ? consentToken.trim() : "";
+      const candidateScopes = [classification.requiredScope, `tool.${normalizeText(toolName)}.execute`];
+      if (SELF_INSTALL_TOOL_NAMES.has(normalizeText(toolName))) {
+        candidateScopes.push(SELF_INSTALL_MASTER_SCOPE);
+      }
       const hasValidToken =
         token &&
         token !== "NONE" &&
-        (kmsDefenseService.verifyCapabilityToken(token, classification.requiredScope).valid ||
-          kmsDefenseService.verifyCapabilityToken(token, `tool.${normalizeText(toolName)}.execute`).valid);
+        candidateScopes.some((scope) => kmsDefenseService.verifyCapabilityToken(token, scope).valid);
 
       if (!hasValidToken) {
         const failReason = !token || token === "NONE" ? "MISSING_UI_CONFIRMATION_TOKEN" : "INVALID_OR_UNSCOPED_CONFIRMATION_TOKEN";
@@ -475,6 +540,59 @@ export class KernelActionGate {
         requiredScope: scope,
         reason: `Destructive action '${action}' on '${target || "system"}' requires explicit user confirmation in the UI.`,
         warningMessage: `Jarvis wants to execute destructive action '${action}' on '${target || "system"}'. Approve in the UI before executing.`,
+      };
+    }
+
+    // Autonomous self-installing package & tool-building UI directives (Jarvis)
+    const selfInstallText = `${action} ${rawText}`;
+    const wantsPackageInstall =
+      action === "install_package" ||
+      action === "self_install_tool" ||
+      /\b(?:npm|pip3?)\s+install\s+[@a-z0-9]/i.test(selfInstallText) ||
+      /\binstall\s+(?:the\s+|a\s+|an\s+)?(?:npm\s+|pip\s+|python\s+)?(?:package|library|module|dependency)\b/i.test(selfInstallText) ||
+      /\binstall\s+[@a-z0-9][\w./@-]*\b/i.test(selfInstallText);
+    const wantsToolBuild =
+      action === "create_tool" ||
+      action === "self_install_tool" ||
+      /\b(?:create|build|make|generate|forge|add)\b.{0,30}\b(?:tool|component|widget)\b/i.test(selfInstallText) ||
+      /\b(?:new|another)\s+(?:tool|component|widget)\b/i.test(selfInstallText);
+
+    if (wantsPackageInstall || wantsToolBuild) {
+      const installMatch =
+        /\b(?:npm|pip3?)\s+install\s+([@a-z0-9][\w./@-]*)/i.exec(rawText) ||
+        /\binstall\s+(?:the\s+|a\s+|an\s+)?(?:npm\s+|pip\s+|python\s+)?(?:package|library|module|dependency)\s+([@a-z0-9][\w./@-]*)/i.exec(rawText) ||
+        /\binstall\s+([@a-z0-9][\w./@-]*)/i.exec(rawText);
+      const pkg = installMatch ? installMatch[1] : "";
+      if (wantsPackageInstall && wantsToolBuild) {
+        return {
+          status: "CONFIRMATION_REQUIRED",
+          category: "SYSTEM_FILE_MODIFICATION",
+          requiresConfirmation: true,
+          riskLevel: "HIGH",
+          requiredScope: SELF_INSTALL_MASTER_SCOPE,
+          reason: `Autonomous self-install request${pkg ? ` for package '${pkg}'` : ""} plus a new tool component requires explicit UI confirmation.`,
+          warningMessage: `Jarvis wants to install${pkg ? ` package '${pkg}'` : " a missing library"}, build a new React tool component in src/interface/, register it and reload the module. Approve in the UI before executing.`,
+        };
+      }
+      if (wantsPackageInstall) {
+        return {
+          status: "CONFIRMATION_REQUIRED",
+          category: "SENSITIVE_TOOL",
+          requiresConfirmation: true,
+          riskLevel: "HIGH",
+          requiredScope: "system.package_install",
+          reason: `Installing package${pkg ? ` '${pkg}'` : ""} runs npm/pip install scripts and requires explicit UI confirmation.`,
+          warningMessage: `Jarvis wants to install package${pkg ? ` '${pkg}'` : ""} automatically. Approve in the UI before executing.`,
+        };
+      }
+      return {
+        status: "CONFIRMATION_REQUIRED",
+        category: "SYSTEM_FILE_MODIFICATION",
+        requiresConfirmation: true,
+        riskLevel: "HIGH",
+        requiredScope: "system.tool_create",
+        reason: `Building a new React tool component in src/interface/ requires explicit UI confirmation.`,
+        warningMessage: `Jarvis wants to build a new React tool component in src/interface/, register it and reload the module. Approve in the UI before executing.`,
       };
     }
 

@@ -243,7 +243,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
   trading_assistant: {
     id: "trading_assistant",
     healthKey: "trading_assistant",
-    title: "Trading Assistant & Risk Studio",
+    title: "AI Market Research & Paper-Trading Studio",
     shortLabel: "Trading",
     hudTag: "TRDE-04",
     category: "creative",
@@ -259,7 +259,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
   video_studio: {
     id: "video_studio",
     healthKey: "video_studio",
-    title: "AI Video Studio (Malayalam Cinema)",
+    title: "Instagram Viral Storytelling & 4K Reels Studio",
     shortLabel: "Video Studio",
     hudTag: "REEL-05",
     category: "creative",

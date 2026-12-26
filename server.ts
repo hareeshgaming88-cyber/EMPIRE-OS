@@ -15,6 +15,7 @@ import { empireKernel } from "./core/empire_kernel";
 import { actionGate, JARVIS_SAFETY_POLICY_PROMPT } from "./core/security/action_gate";
 import { qicInteractionLayer } from "./core/qic";
 import { toolRegistry } from "./core/tools";
+import { selfInstaller } from "./core/self_development/self_installer";
 import { aiProviderManager } from "./core/ai_provider_manager";
 import { kmsDefenseService } from "./core/kms_defense_service";
 import { wifiAuditorRunner } from "./industry/netsec/wifi_auditor_runner";
@@ -24,6 +25,14 @@ import { assistantService } from "./server/assistant_service";
 import { appHealthService } from "./server/app_health_service";
 import { registerStudioRoutes } from "./server/studio_routes";
 import { registerGuardianRoutes } from "./server/guardian_routes";
+import {
+  handleMarketAnalyze,
+  handleMarketAsk,
+  handleMarketHistory,
+  handleMarketQuote,
+  handleMarketResolve,
+  handleMarketSearch,
+} from "./server/market_routes";
 import { skillMemoryEngine } from "./core/memory/skill_memory";
 import { failureIntelligenceDatabase } from "./core/learning/failure_intelligence";
 import { learningBenchmarkRunner } from "./core/learning/benchmark_runner";
@@ -58,6 +67,7 @@ import { runMaintenanceEngineTestSuite } from "./tests/maintenance_engine_suite"
 import { videoRenderingEngine } from "./core/vision/video_rendering_engine";
 import { videoStudioStore } from "./core/vision/video_studio_store";
 import { malayalamStoryPlanner } from "./core/vision/malayalam_story_planner";
+import { planViralStory, resolveViralGenre } from "./core/vision/viral_story_engine";
 import {
   clearPollinationsImageCache,
   fetchPollinationsImageBuffer,
@@ -74,8 +84,19 @@ import {
   normalizeFloorPlanModel,
   parseFloorPlanWithVision,
 } from "./core/vision/floorplan_spatial_parser";
+import { generateMalayalamVoiceover } from "./core/vision/edge_tts_engine";
+import { generateMotionGraphicsSpec } from "./core/vision/motion_graphics_engine";
+import { renderStudioMp4 } from "./core/vision/studio_mp4_renderer";
 
 dotenv.config();
+
+// Read private AI provider keys only on the backend. They are never sent to the browser.
+const runtimeOpenRouterApiKey = process.env.OPENROUTER_API_KEY?.trim() || "";
+const runtimeGroqApiKey = process.env.GROQ_API_KEY?.trim() || "";
+aiProviderManager.configureProviders({
+  openRouterApiKey: runtimeOpenRouterApiKey,
+  groqApiKey: runtimeGroqApiKey,
+});
 
 // Guard against transient async/socket errors taking down the dev server process
 process.on("unhandledRejection", (reason: any) => {
@@ -375,6 +396,12 @@ const securityPolicies = {
     "security.kms_rotate",
     "security.isolate_process",
     "app.deploy_apk",
+    "tool.install_package.execute",
+    "tool.create_tool.execute",
+    "tool.self_install_tool.execute",
+    "system.package_install",
+    "system.tool_create",
+    "system.self_install",
   ],
   auto_approve_low_risk: false,
   require_ui_confirmation_for_destructive: true,
@@ -432,14 +459,34 @@ async function startServer() {
   registerStudioRoutes(app);
   registerGuardianRoutes(app);
 
+  // ==================== TRADING STUDIO: READ-ONLY MARKET DATA & AI TUTOR APIS ====================
+  // Yahoo Finance public data only. No broker APIs, deposits, or automated order execution.
+  app.get("/api/market/quote", handleMarketQuote);
+  app.get("/api/market/history", handleMarketHistory);
+  app.get("/api/market/search", handleMarketSearch);
+  app.get("/api/market/resolve", handleMarketResolve);
+  app.post("/api/market/analyze", handleMarketAnalyze);
+  app.post("/api/market/ask", handleMarketAsk);
+
+  // Restore any previously generated tool components into toolRegistry on boot
+  try {
+    await selfInstaller.restoreGeneratedTools();
+  } catch {
+    // Non-fatal: generated tools can still be created at runtime
+  }
+
   // API 1: Health check
   app.get("/api/health", (req, res) => {
     res.json({
       status: "ok",
       version: "0.1.0",
       system: "Empire OS Master Brain Runtime",
-      primary_model: "gemini-3.5-flash-lite",
+      primary_model: aiProviderManager.getSelectedModel().model,
+      active_provider: aiProviderManager.getSelectedModel().provider,
       gemini_configured: aiProviderManager.isGeminiConfigured(),
+      groq_configured: aiProviderManager.isGroqConfigured(),
+      openrouter_configured: aiProviderManager.isOpenRouterConfigured(),
+      openrouter_failover: true,
       extra_keys_required: false,
       kms_configured: kmsDefenseService.isKmsConfigured(),
       kms_mode: kmsDefenseService.isEphemeralMode() ? "local_auto" : "local_keyring",
@@ -452,8 +499,9 @@ async function startServer() {
       const kernelHealth = empireKernel.getHealthState();
       const providers = await aiProviderManager.getProvidersTelemetry();
       const mem = process.memoryUsage();
-      const activeProvider = providers.gemini_flash.configured ? "gemini" : "none";
-      const primaryModel = providers.gemini_flash.model;
+      const selected = aiProviderManager.getSelectedModel();
+      const activeProvider = selected.provider === "openrouter" ? "openrouter" : selected.provider === "groq_lpu" ? "groq" : providers.gemini_flash.configured ? "gemini" : "none";
+      const primaryModel = selected.model;
 
       res.json({
         status: kernelHealth.lifecycleState === "RUNNING" ? "ONLINE" : kernelHealth.lifecycleState,
@@ -477,6 +525,7 @@ async function startServer() {
         providers: {
           gemini: providers.gemini_flash.status,
           groq: providers.groq_lpu.status,
+          openrouter: providers.openrouter.status,
           ollama: providers.ollama_local.status,
           openai: providers.openai.status,
           claude_fable: providers.claude_fable.status,
@@ -491,6 +540,11 @@ async function startServer() {
             state: providers.groq_lpu.state,
             reason: providers.groq_lpu.reason,
             model: providers.groq_lpu.model,
+          },
+          openrouter: {
+            state: providers.openrouter.state,
+            reason: providers.openrouter.reason,
+            model: providers.openrouter.model,
           },
           ollama: {
             state: providers.ollama_local.state,
@@ -711,8 +765,14 @@ async function startServer() {
       system: "JARVIS CENTRAL COMMAND CORE v4.1",
       modules: jarvisCore.getModules(),
       ollama: ollamaStatus,
+      ai: aiProviderManager.getModelCatalog(),
       history: jarvisCore.getHistory().slice(0, 10),
     });
+  });
+
+  // API: AI Multi-Model Catalog & Active Selection (Gemini, Groq, OpenRouter)
+  app.get("/api/ai/models", (_req, res) => {
+    res.json({ success: true, ...aiProviderManager.getModelCatalog() });
   });
 
   // API: Jarvis Connected Inter-Module Registry
@@ -830,6 +890,126 @@ async function startServer() {
     }
   });
 
+  // =========================================================================
+  // AUTONOMOUS SELF-INSTALLING & TOOL-BUILDING APIS (Action Gate protected)
+  // =========================================================================
+
+  // API: Install an npm/pip package (runs child_process.exec, returns installation logs)
+  app.post("/api/system/install-package", async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const packageName = String(body.packageName || body.package_name || body.package || "").trim();
+      const managerRaw = String(body.manager || body.packageManager || "npm").toLowerCase();
+      const manager: "npm" | "pip" =
+        managerRaw === "pip" || managerRaw === "pip3" || managerRaw === "python" ? "pip" : "npm";
+      const consentToken = String(
+        body.consentToken || body.consent_token || req.headers["x-consent-token"] || ""
+      ).trim();
+
+      if (!packageName) {
+        res.status(400).json({ success: false, error: "packageName is required" });
+        return;
+      }
+      if (!selfInstaller.isValidPackageName(packageName, manager)) {
+        res.status(400).json({
+          success: false,
+          error: `Invalid ${manager} package name '${packageName}'.`,
+        });
+        return;
+      }
+
+      const gate = actionGate.evaluateToolExecution(
+        "install_package",
+        { packageName, manager, operation: "install" },
+        consentToken
+      );
+      if (gate.status !== "ALLOW") {
+        res.status(403).json({
+          success: false,
+          status: gate.status,
+          error: gate.reason,
+          confirmationDetails: {
+            requiredScope: gate.requiredScope,
+            riskLevel: gate.riskLevel,
+            category: gate.category,
+            warningMessage: gate.warningMessage || gate.reason,
+          },
+        });
+        return;
+      }
+
+      const result = await selfInstaller.installPackage({ packageName, manager });
+      if (!result.success) {
+        res.status(500).json({ success: false, status: "FAILED", ...result });
+        return;
+      }
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Package installation failed" });
+    }
+  });
+
+  // API: Create a new React tool component in src/interface/ and register it automatically
+  app.post("/api/system/create-tool", async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const name = String(body.name || body.toolName || body.tool_name || body.componentName || "").trim();
+      const description = typeof body.description === "string" ? body.description : undefined;
+      const code = typeof body.code === "string" ? body.code : undefined;
+      const packageName =
+        typeof body.packageName === "string" && body.packageName.trim() ? body.packageName.trim() : undefined;
+      const managerRaw = String(body.manager || body.packageManager || "npm").toLowerCase();
+      const manager: "npm" | "pip" = managerRaw === "pip" || managerRaw === "pip3" ? "pip" : "npm";
+      const consentToken = String(
+        body.consentToken || body.consent_token || req.headers["x-consent-token"] || ""
+      ).trim();
+
+      if (!name) {
+        res.status(400).json({ success: false, error: "name is required" });
+        return;
+      }
+
+      const gate = actionGate.evaluateToolExecution(
+        "create_tool",
+        { name, description, packageName, manager, operation: "create_file", path: "src/interface/" },
+        consentToken
+      );
+      if (gate.status !== "ALLOW") {
+        res.status(403).json({
+          success: false,
+          status: gate.status,
+          error: gate.reason,
+          confirmationDetails: {
+            requiredScope: gate.requiredScope,
+            riskLevel: gate.riskLevel,
+            category: gate.category,
+            warningMessage: gate.warningMessage || gate.reason,
+          },
+        });
+        return;
+      }
+
+      const result = await selfInstaller.createTool({ name, description, code, packageName, manager });
+      if (!result.success) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Tool creation failed" });
+    }
+  });
+
+  // API: List auto-generated tool components
+  app.get("/api/system/generated-tools", async (_req, res) => {
+    try {
+      const tools = await selfInstaller.getGeneratedTools();
+      res.json({ success: true, count: tools.length, tools });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Failed to load generated tools" });
+    }
+  });
+
   // API: Dual-Purpose Conversational AI & System Command Assistant
   app.post("/api/assistant/chat", async (req, res) => {
     try {
@@ -876,7 +1056,7 @@ async function startServer() {
   // API: Direct Senior Software Engineer & Cyberpunk AI Endpoint (Groq -> Gemini -> Ollama priority)
   app.post("/api/ai/ask", async (req, res) => {
     try {
-      const { prompt, message, history = [] } = req.body;
+      const { prompt, message, history = [], provider, model } = req.body;
       const userPrompt = prompt || message;
       if (!userPrompt || typeof userPrompt !== "string") {
         res.status(400).json({ error: "prompt or message string is required" });
@@ -910,6 +1090,8 @@ async function startServer() {
       const systemPrompt = `You are the Empire OS Master Brain, a world-class Senior Software Engineer and Cyberpunk AI. Repository mounted at ${repoStatus.projectRoot} (package.json=${repoStatus.packageJsonDetected}, ${repoStatus.servicesCount} services, ${repoStatus.modulesCount} modules, ${repoStatus.totalFiles} files).`;
       const result = await aiProviderManager.executeInference({
         prompt: userPrompt,
+        preferredProvider: typeof provider === "string" && provider.trim() ? (provider.trim() as any) : undefined,
+        preferredModel: typeof model === "string" && model.trim() ? model.trim() : undefined,
         systemPrompt,
         maxTokens: 1024,
       });
@@ -920,6 +1102,8 @@ async function startServer() {
         provider: result.providerUsed,
         model: result.model,
         fallbackOccurred: result.fallbackOccurred,
+        available: result.available !== false,
+        error: result.error,
         system_role: "Empire OS Master Brain (Senior Software Engineer)",
       });
     } catch (err: any) {
@@ -929,7 +1113,12 @@ async function startServer() {
 
   // API: User Settings Persistence (root /data/user_settings.json, gitignored)
   const settingsFilePath = path.resolve(process.cwd(), "data", "user_settings.json");
-  const ALLOWED_PROVIDERS = new Set(["auto", "gemini_flash"]);
+  const ALLOWED_PROVIDERS = new Set(["auto", "gemini_flash", "groq_lpu", "openrouter"]);
+  const DEFAULT_MODEL_BY_PROVIDER: Record<string, string> = {
+    gemini_flash: "gemini-3.5-flash-lite",
+    groq_lpu: "llama-3.3-70b-versatile",
+    openrouter: "meta-llama/llama-3.3-70b-instruct:free",
+  };
   const ALLOWED_THEMES = new Set(["cyberpunk", "midnight", "emerald", "stealth"]);
   const ALLOWED_LAYOUTS = new Set(["normal", "blueprint"]);
   const ALLOWED_POWER_PROFILES = new Set(["PERFORMANCE", "BALANCED", "ECO_STEALTH"]);
@@ -957,8 +1146,12 @@ async function startServer() {
         if (!ALLOWED_PROVIDERS.has(String(merged.provider))) {
           merged.provider = "gemini_flash";
         }
-        if (merged.model === "llama-3.3-70b-versatile" || merged.model === "qwen3.5:2b") {
-          merged.model = "gemini-3.5-flash-lite";
+        const normalizedProvider = merged.provider === "auto" ? "gemini_flash" : String(merged.provider);
+        if (!DEFAULT_MODEL_BY_PROVIDER[normalizedProvider]) {
+          merged.provider = "gemini_flash";
+        }
+        if (!aiProviderManager.isModelAllowed(normalizedProvider, String(merged.model || ""))) {
+          merged.model = DEFAULT_MODEL_BY_PROVIDER[normalizedProvider] || "gemini-3.5-flash-lite";
         }
         return merged;
       }
@@ -978,8 +1171,24 @@ async function startServer() {
     fs.renameSync(tmpPath, settingsFilePath);
   }
 
+  function syncProviderSelection(settings: Record<string, any>) {
+    const provider = String(settings.provider || "gemini_flash") === "auto" ? "gemini_flash" : String(settings.provider);
+    aiProviderManager.setSelectedModel(provider, typeof settings.model === "string" ? settings.model : undefined);
+  }
+
+  // Hydrate the AI manager selection from persisted server settings on boot
+  try {
+    syncProviderSelection(readUserSettings());
+  } catch {
+    aiProviderManager.setSelectedModel("gemini_flash");
+  }
+
   app.get("/api/settings", (_req, res) => {
-    res.json({ success: true, settings: readUserSettings() });
+    res.json({
+      success: true,
+      settings: readUserSettings(),
+      ai: aiProviderManager.getModelCatalog(),
+    });
   });
 
   app.put("/api/settings", (req, res) => {
@@ -995,8 +1204,21 @@ async function startServer() {
         }
         next.provider = String(body.provider);
       }
-      if (body.model !== undefined && typeof body.model === "string" && body.model.trim().length > 0 && body.model.length <= 120) {
-        next.model = body.model.trim();
+      const normalizedProvider = next.provider === "auto" ? "gemini_flash" : String(next.provider);
+      if (body.model !== undefined) {
+        if (typeof body.model !== "string" || body.model.trim().length === 0 || body.model.length > 120) {
+          res.status(400).json({ success: false, error: "Invalid model" });
+          return;
+        }
+        const nextModel = body.model.trim();
+        if (!aiProviderManager.isModelAllowed(normalizedProvider, nextModel)) {
+          res.status(400).json({ success: false, error: `Invalid model for provider ${next.provider}` });
+          return;
+        }
+        next.model = nextModel;
+      } else if (!aiProviderManager.isModelAllowed(normalizedProvider, String(next.model || ""))) {
+        // Provider changed without a model: switch to that provider's default model
+        next.model = DEFAULT_MODEL_BY_PROVIDER[normalizedProvider] || "gemini-3.5-flash-lite";
       }
       if (body.theme !== undefined) {
         if (!ALLOWED_THEMES.has(String(body.theme))) {
@@ -1031,7 +1253,8 @@ async function startServer() {
 
       next.updatedAt = new Date().toISOString();
       writeUserSettings(next);
-      res.json({ success: true, settings: next });
+      syncProviderSelection(next);
+      res.json({ success: true, settings: next, ai: aiProviderManager.getModelCatalog() });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || "Failed to save settings" });
     }
@@ -1040,6 +1263,8 @@ async function startServer() {
   // API: Hybrid Console SSE Streaming Endpoint (built-in free Gemini Flash only)
   app.post("/api/console/stream", async (req, res) => {
     const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
+    const requestedProvider = typeof req.body?.provider === "string" ? req.body.provider.trim() : "";
+    const requestedModel = typeof req.body?.model === "string" ? req.body.model.trim() : "";
 
     if (!prompt) {
       res.status(400).json({ error: "prompt is required" });
@@ -1053,12 +1278,20 @@ async function startServer() {
     try {
       const result = await aiProviderManager.executeInference({
         prompt,
-        preferredProvider: "gemini_flash",
+        preferredProvider: requestedProvider ? (requestedProvider as any) : undefined,
+        preferredModel: requestedModel || undefined,
         systemPrompt: "You are the Empire OS Hybrid Console AI. Respond concisely, clearly, and technically.",
         maxTokens: 1024,
       });
 
-      const providerBadge = result.available === false ? "DEGRADED" : "GEMINI";
+      const providerBadge =
+        result.available === false
+          ? "DEGRADED"
+          : result.providerUsed === "openrouter"
+          ? "OPENROUTER"
+          : result.providerUsed === "groq_lpu"
+          ? "GROQ"
+          : "GEMINI";
 
       res.write(
         `data: ${JSON.stringify({
@@ -3213,9 +3446,41 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     }
   });
 
+  // API: Instagram Viral Storytelling & Hook Engine (aiProviderManager + deterministic genre fallback)
+  const handleViralPlanRequest = async (req: any, res: any) => {
+    try {
+      const body = req.body || {};
+      if (body.clearPrevious === true) {
+        videoStudioStore.clearAllProjectsAndQueue();
+        clearPollinationsImageCache();
+      }
+      const genre = resolveViralGenre(body.genre);
+      const prompt =
+        typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : genre.defaultPrompt;
+      const plan = await planViralStory({
+        prompt,
+        title: typeof body.title === "string" ? body.title : undefined,
+        genre: genre.id,
+        language: body.language,
+        targetDurationSec: body.targetDurationSec,
+        aspectRatio: body.aspectRatio,
+        fps: body.fps === 60 ? 60 : 30,
+      });
+      res.json({ success: true, ...plan });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Viral story planning failed" });
+    }
+  };
+  app.post("/api/video/viral-plan", handleViralPlanRequest);
+  app.post("/api/video/viral/plan", handleViralPlanRequest);
+
   app.post("/api/video/projects/plan-story", async (req, res) => {
     try {
       const body = req.body || {};
+      if (body.viral === true || (typeof body.genre === "string" && body.genre.trim())) {
+        await handleViralPlanRequest(req, res);
+        return;
+      }
       if (!body.prompt || typeof body.prompt !== "string" || !body.prompt.trim()) {
         res.status(400).json({ success: false, error: "Story prompt is required." });
         return;
@@ -3257,6 +3522,30 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || "Gemini Malayalam TTS failed" });
+    }
+  });
+
+  // API: Studio-grade Malayalam voiceover via free local edge-tts (Midhun/Sobhana), fallback to Gemini audio
+  app.post("/api/video/generate-malayalam-tts", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) {
+        res.status(400).json({ success: false, error: "Narration text is required." });
+        return;
+      }
+      const result = await generateMalayalamVoiceover({
+        text,
+        language: typeof body.language === "string" ? body.language : undefined,
+        gender: typeof body.gender === "string" ? body.gender : typeof body.voiceGender === "string" ? body.voiceGender : undefined,
+        voice: typeof body.voice === "string" ? body.voice : undefined,
+        mood: body.mood === "horror" || body.mood === "comedy" || body.mood === "emotional" ? body.mood : undefined,
+        style: typeof body.style === "string" ? body.style : undefined,
+        assetsDir: videoStudioStore.getAssetsDir(),
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Malayalam TTS generation failed" });
     }
   });
 
@@ -3307,6 +3596,85 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
       res.json({ success: true, ...single });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || "Scene illustration generation failed" });
+    }
+  });
+
+  // API: Studio-grade Motion Graphics design spec (LLM kinetic typography + vector SVG + spring transitions)
+  app.post("/api/video/scenes/motion-graphics", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const mood = body.mood === "horror" || body.mood === "comedy" || body.mood === "emotional" ? body.mood : "emotional";
+      const aspectRatio = body.aspectRatio === "9:16" || body.aspectRatio === "1:1" ? body.aspectRatio : "16:9";
+
+      if (Array.isArray(body.scenes)) {
+        const scenesInput = body.scenes.slice(0, 6);
+        const specs = await Promise.all(
+          scenesInput.map((s: any, idx: number) =>
+            generateMotionGraphicsSpec({
+              sceneTitle: String(s?.title || s?.sceneTitle || `Scene ${idx + 1}`),
+              visualPrompt: String(s?.visualPrompt || s?.title || ""),
+              narration: String(s?.narrationMl || s?.narration || ""),
+              mood,
+              aspectRatio,
+              sceneIndex: idx + 1,
+            })
+          )
+        );
+        res.json({ success: true, specs });
+        return;
+      }
+
+      const spec = await generateMotionGraphicsSpec({
+        sceneTitle: String(body.sceneTitle || body.title || "Scene"),
+        visualPrompt: String(body.visualPrompt || body.prompt || ""),
+        narration: String(body.narrationMl || body.narration || ""),
+        mood,
+        aspectRatio,
+        sceneIndex: Number(body.sceneIndex) || 1,
+      });
+      res.json({ success: true, spec, ...spec });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Motion graphics generation failed" });
+    }
+  });
+
+  // API: Render crisp 1080p/4K MP4 with Ken Burns motion, crossfades, Malayalam voiceover & ambient BGM
+  app.post("/api/video/render-4k-mp4", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const scenes = Array.isArray(body.scenes) ? body.scenes : [];
+      if (scenes.length === 0) {
+        res.status(400).json({ success: false, error: "scenes array is required for MP4 rendering." });
+        return;
+      }
+      const result = await renderStudioMp4({
+        title: typeof body.title === "string" ? body.title : undefined,
+        resolution: body.resolution === "4k" ? "4k" : "1080p",
+        aspectRatio: body.aspectRatio === "9:16" || body.aspectRatio === "1:1" ? body.aspectRatio : "16:9",
+        fps: Number(body.fps) === 60 ? 60 : 30,
+        mode: typeof body.mode === "string" ? body.mode : undefined,
+        scenes,
+        voiceoverBase64: typeof body.voiceoverBase64 === "string" ? body.voiceoverBase64 : undefined,
+        voiceoverDataUrl: typeof body.voiceoverDataUrl === "string" ? body.voiceoverDataUrl : undefined,
+        voiceoverUrl: typeof body.voiceoverUrl === "string" ? body.voiceoverUrl : undefined,
+        bgmBase64: typeof body.bgmBase64 === "string" ? body.bgmBase64 : undefined,
+        bgmDataUrl: typeof body.bgmDataUrl === "string" ? body.bgmDataUrl : undefined,
+        bgmUrl: typeof body.bgmUrl === "string" ? body.bgmUrl : undefined,
+        bgmVolume: body.bgmVolume,
+        voiceGender: typeof body.voiceGender === "string" ? body.voiceGender : typeof body.gender === "string" ? body.gender : undefined,
+        voice: typeof body.voice === "string" ? body.voice : undefined,
+        mood: body.mood === "horror" || body.mood === "comedy" || body.mood === "emotional" ? body.mood : undefined,
+        language: typeof body.language === "string" ? body.language : undefined,
+        viralGenre: typeof body.viralGenre === "string" ? body.viralGenre : typeof body.genre === "string" ? body.genre : undefined,
+        subtitlesEnabled: typeof body.subtitlesEnabled === "boolean" ? body.subtitlesEnabled : undefined,
+        sfxEnabled: typeof body.sfxEnabled === "boolean" ? body.sfxEnabled : undefined,
+        accentHex: typeof body.accentHex === "string" ? body.accentHex : undefined,
+        outputDir: videoRenderingEngine.getOutputDir(),
+        assetsDir: videoStudioStore.getAssetsDir(),
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "4K MP4 rendering failed" });
     }
   });
 

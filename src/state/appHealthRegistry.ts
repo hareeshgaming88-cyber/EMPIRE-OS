@@ -205,7 +205,7 @@ export const INITIAL_TAB_REGISTRY: TabHealthEntry[] = [
   },
   {
     key: "video_studio",
-    label: "AI Video Studio (Malayalam Cinema)",
+          label: "Instagram Viral Reels Studio",
     group: "workspace",
     status: "healthy",
     summary:

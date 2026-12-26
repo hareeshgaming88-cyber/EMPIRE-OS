@@ -68,8 +68,8 @@ export const WORKSPACE_ITEMS: WorkspaceNavItem[] = [
     icon: Film,
   },
   {
-    key: "video_studio",
-    label: "AI Video Studio",
+          key: "video_studio",
+      label: "Viral Reels Studio",
     shortLabel: "AI Studio",
     subtitle: "Malayalam stories & MP4",
     icon: Clapperboard,

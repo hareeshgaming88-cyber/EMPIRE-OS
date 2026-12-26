@@ -1,5 +1,6 @@
 // File: src/jarvis/JarvisCommandCenter.tsx
 import React, { useState, useEffect } from "react";
+import { AIModelSwitcher } from "../components/AIModelSwitcher";
 import { 
   Bot, 
   Send, 
@@ -257,8 +258,14 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
             </div>
           </div>
 
-          {/* Local AI (Ollama) Health Indicator */}
-          <div className="flex items-center gap-3 bg-white/[0.04] p-2.5 rounded-xl border border-white/10">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* AI Model Switcher: Gemini (Primary), Groq, OpenRouter */}
+            <div className="bg-white/[0.04] p-2 rounded-xl border border-white/10">
+              <AIModelSwitcher compact onChanged={() => setRoutingMode("GEMINI_CLOUD")} />
+            </div>
+
+            {/* Local AI (Ollama) Health Indicator */}
+            <div className="flex items-center gap-3 bg-white/[0.04] p-2.5 rounded-xl border border-white/10">
             <div className="flex items-center gap-2">
               <span className={`w-2 h-2 rounded-full ${ollamaStatus?.reachable ? "bg-emerald-400" : "bg-sky-400"} animate-pulse`} />
               <div>
@@ -278,6 +285,7 @@ export const JarvisCommandCenter: React.FC<JarvisCommandCenterProps> = ({ onNavi
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
+            </div>
           </div>
         </div>
       </div>

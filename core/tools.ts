@@ -9,7 +9,7 @@ import { sandboxedFileRuntime } from "./filesystem/sandboxed_filesystem";
 import { taskScheduler } from "./scheduler/task_scheduler";
 import { repoIntelligenceService } from "./repo_intelligence/repo_intelligence_service";
 import { videoRenderingEngine } from "./vision/video_rendering_engine";
-import { actionGate } from "./security/action_gate";
+import { actionGate, SELF_INSTALL_MASTER_SCOPE, SELF_INSTALL_TOOL_NAMES } from "./security/action_gate";
 
 export interface ToolDefinition {
   name: string;
@@ -706,6 +706,117 @@ export class ToolRegistry {
         };
       },
     });
+
+    // 12. install_package (Autonomous Self-Installing — Action Gate approval required)
+    this.registerTool({
+      name: "install_package",
+      description: "Installs a missing npm or pip package via child_process.exec after Kernel Action Gate approval and returns the installation logs.",
+      requiresConfirmation: true,
+      riskLevel: "HIGH",
+      parametersSchema: {
+        packageName: { type: "string", required: true, description: "npm or pip package name (e.g. axios, requests)" },
+        manager: { type: "string", enum: ["npm", "pip"], default: "npm" },
+        timeoutMs: { type: "number", default: 180000 },
+        consentToken: { type: "string" },
+      },
+      execute: async (params) => {
+        const startTime = Date.now();
+        const { selfInstaller } = await import("./self_development/self_installer");
+        const manager = params?.manager === "pip" ? "pip" : "npm";
+        const result = await selfInstaller.installPackage({
+          packageName: params?.packageName || params?.package_name || "",
+          manager,
+          timeoutMs: params?.timeoutMs,
+        });
+        return {
+          toolName: "install_package",
+          status: result.success ? "SUCCESS" : "FAILED",
+          output: result,
+          summary: result.success
+            ? `Installed ${manager} package '${result.packageName}' (exit 0, ${result.durationMs}ms).`
+            : `Package installation failed: ${result.error || "unknown error"}`,
+          timestamp: new Date().toISOString(),
+          durationMs: Date.now() - startTime,
+        };
+      },
+    });
+
+    // 13. create_tool (Autonomous Tool Building — writes React component into src/interface/)
+    this.registerTool({
+      name: "create_tool",
+      description: "Builds a new React tool component into src/interface/ using fs/promises, registers it automatically in the generated component registry and toolRegistry, and reloads the module.",
+      requiresConfirmation: true,
+      riskLevel: "HIGH",
+      parametersSchema: {
+        name: { type: "string", required: true, description: "Tool/component name (e.g. WeatherWidget)" },
+        description: { type: "string" },
+        code: { type: "string", description: "Optional custom React component source (must export a component)" },
+        packageName: { type: "string", description: "Optional library installed for this tool" },
+        consentToken: { type: "string" },
+      },
+      execute: async (params) => {
+        const startTime = Date.now();
+        const { selfInstaller } = await import("./self_development/self_installer");
+        const result = await selfInstaller.createTool({
+          name: params?.name || params?.toolName || params?.tool_name || "",
+          description: params?.description,
+          code: params?.code,
+          packageName: params?.packageName,
+        });
+        return {
+          toolName: "create_tool",
+          status: result.success ? "SUCCESS" : "FAILED",
+          output: result,
+          summary: result.success
+            ? `Built React tool component '${result.componentName}' at ${result.relativePath}, registered as '${result.toolName}' and reloaded=${result.reloaded}.`
+            : `Tool creation failed: ${result.error || "unknown error"}`,
+          timestamp: new Date().toISOString(),
+          durationMs: Date.now() - startTime,
+        };
+      },
+    });
+
+    // 14. self_install_tool (Autonomous Self-Installing & Tool-Building loop)
+    this.registerTool({
+      name: "self_install_tool",
+      description: "Autonomous self-install & tool-building capability: installs a missing npm/pip library, builds a React tool component in src/interface/, registers it automatically and reloads the module. Protected by Action Gate approval.",
+      requiresConfirmation: true,
+      riskLevel: "HIGH",
+      parametersSchema: {
+        requirement: { type: "string", required: true, description: "Feature request that needs the missing library or new tool" },
+        packageName: { type: "string", description: "Missing npm or pip package to install" },
+        manager: { type: "string", enum: ["npm", "pip"], default: "npm" },
+        name: { type: "string", description: "Name of the React tool component to build" },
+        description: { type: "string" },
+        code: { type: "string" },
+        consentToken: { type: "string" },
+      },
+      execute: async (params) => {
+        const startTime = Date.now();
+        const { selfInstaller } = await import("./self_development/self_installer");
+        const result = await selfInstaller.provisionTool({
+          requirement: params?.requirement || params?.feature || params?.prompt,
+          packageName: params?.packageName,
+          manager: params?.manager === "pip" ? "pip" : "npm",
+          name: params?.name || params?.toolName,
+          description: params?.description,
+          code: params?.code,
+        });
+        const installError = "error" in result.install ? result.install.error || "" : "";
+        const installedLabel =
+          "packageName" in result.install && result.install.success ? result.install.packageName : "none";
+        return {
+          toolName: "self_install_tool",
+          status: result.success ? "SUCCESS" : "FAILED",
+          output: result,
+          summary: result.success
+            ? `Autonomous provisioning complete: installed '${installedLabel}', built '${result.tool.componentName}' at ${result.tool.relativePath}, registered=${result.tool.registered} and reloaded=${result.tool.reloaded}.`
+            : `Autonomous provisioning failed: ${[installError, result.tool.error || ""].filter(Boolean).join(" ") || "unknown error"}`,
+          timestamp: new Date().toISOString(),
+          durationMs: Date.now() - startTime,
+        };
+      },
+    });
   }
 
   public registerTool(tool: ToolDefinition) {
@@ -786,8 +897,12 @@ export class ToolRegistry {
     // 3. Tool-level Cryptographic Capability Token & Consent Verification
     const isSensitiveAction = tool.requiresConfirmation && (name !== "network_tunnel_manager" || (params?.action && params.action !== "status"));
     if (isSensitiveAction) {
+      const tokenScopes = [requiredScope, gateDecision.requiredScope];
+      if (SELF_INSTALL_TOOL_NAMES.has(name)) tokenScopes.push(SELF_INSTALL_MASTER_SCOPE);
       const verification = consentToken && consentToken !== "NONE"
-        ? kmsDefenseService.verifyCapabilityToken(consentToken, requiredScope)
+        ? tokenScopes
+            .map((scope) => kmsDefenseService.verifyCapabilityToken(consentToken, scope))
+            .find((res) => res.valid) || { valid: false, reason: "SCOPE_UNAUTHORIZED_FOR_TOOL" }
         : { valid: false, reason: "MISSING_CONSENT_TOKEN" };
 
       if (!verification.valid) {

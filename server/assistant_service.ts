@@ -8,6 +8,7 @@ import { repoIntelligenceService } from "../core/repo_intelligence/repo_intellig
 import { videoRenderingEngine } from "../core/vision/video_rendering_engine";
 import { appHealthService, ClientHealthSnapshotInput } from "./app_health_service";
 import { actionGate, JARVIS_SAFETY_POLICY_PROMPT } from "../core/security/action_gate";
+import { aiProviderManager } from "../core/ai_provider_manager";
 
 export const EMPIRE_MODULES: Record<string, string> = {
   "quantix": "Launch the Quantix Brain Core.",
@@ -227,7 +228,7 @@ export interface AssistantChatResponse {
   latencyMs: number;
   tokens: number;
   model: string;
-  provider: "openai" | "gemini_flash" | "groq_lpu" | "ollama_local" | "offline_neural_core";
+  provider: "openai" | "gemini_flash" | "groq_lpu" | "openrouter" | "ollama_local" | "offline_neural_core";
 }
 
 function applyActionGateToCommand(
@@ -1091,113 +1092,66 @@ export class AssistantService {
     });
     systemPrompt = assembled.systemInstruction;
 
-    // Primary & only cloud provider: Built-in free Gemini Flash via Interactions API
-    const gemini = this.initGemini();
-    if (gemini) {
-      const validHistory: ChatHistoryMessage[] = [];
-      let estimatedTokens = Math.ceil(message.length / 4);
+    // Route Jarvis conversations through the shared multi-model provider manager.
+    // This applies the user's selected engine (Gemini / Groq / OpenRouter) and Gemini -> OpenRouter quota failover.
+    const validHistory: ChatHistoryMessage[] = [];
+    let estimatedTokens = Math.ceil(message.length / 4);
+    for (let i = history.length - 1; i >= 0; i--) {
+      const item = history[i];
+      if (!item || !item.content) continue;
+      const itemTokens = Math.ceil(item.content.length / 4);
+      if (estimatedTokens + itemTokens > 3800) break;
+      estimatedTokens += itemTokens;
+      validHistory.unshift({
+        role: item.role === "user" ? "user" : "assistant",
+        content: item.content,
+      });
+    }
 
-      for (let i = history.length - 1; i >= 0; i--) {
-        const item = history[i];
-        if (!item || !item.content) continue;
-        const itemTokens = Math.ceil(item.content.length / 4);
-        if (estimatedTokens + itemTokens > 3800) break;
-        estimatedTokens += itemTokens;
-        validHistory.unshift({
-          role: item.role === "user" ? "user" : "assistant",
-          content: item.content,
-        });
+    const historyTranscript = validHistory
+      .map((item) => `${item.role === "user" ? "User" : "Jarvis"}: ${item.content}`)
+      .join("\n");
+    const inferencePrompt = historyTranscript
+      ? `Conversation history:\n${historyTranscript}\n\nUser: ${message}`
+      : message;
+
+    try {
+      const inference = await aiProviderManager.executeInference({
+        prompt: inferencePrompt,
+        systemPrompt,
+        temperature: 0.6,
+        maxTokens: 1400,
+      });
+      const rawReply = (inference.text || "").trim();
+      if (inference.available !== false && rawReply) {
+        const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
+        const rawCommand = aiAction || detectedCommand || undefined;
+        const gated = applyActionGateToCommand(rawCommand, message);
+        const baseReply = cleanReply || rawReply;
+        const finalReply = gated.blockedReason
+          ? `[KERNEL ACTION GATE // BLOCKED] ${gated.blockedReason}`
+          : gated.pendingConfirmation
+          ? `${baseReply}\n\n[APPROVAL REQUIRED] ${gated.pendingConfirmation.text}`
+          : baseReply;
+        const latencyMs = Date.now() - startTime;
+        memoryAgent.recordInteraction(message, finalReply).catch(console.error);
+
+        return {
+          reply: finalReply,
+          commandExecuted: gated.command,
+          pendingConfirmation: gated.pendingConfirmation,
+          actionBlocked: Boolean(gated.blockedReason),
+          latencyMs,
+          tokens: inference.tokensGenerated || Math.max(16, finalReply.split(/\s+/).length),
+          model: inference.model,
+          provider: inference.providerUsed as AssistantChatResponse["provider"],
+        };
       }
-
-      const interactionInput =
-        validHistory.length > 0
-          ? [
-              ...validHistory.map((item) => ({
-                type: item.role === "user" ? ("user_input" as const) : ("model_output" as const),
-                content: [{ type: "text" as const, text: item.content }],
-              })),
-              { type: "user_input" as const, content: [{ type: "text" as const, text: message }] },
-            ]
-          : message;
-
-      const candidateSpecs: Array<{ model: string; thinkingLevel: "minimal" | "low"; timeoutMs: number }> = [
-        { model: "gemini-3.5-flash-lite", thinkingLevel: "minimal", timeoutMs: 20000 },
-        { model: "gemini-helium", thinkingLevel: "minimal", timeoutMs: 25000 },
-        { model: "gemini-4-hydrogen", thinkingLevel: "low", timeoutMs: 30000 },
-      ];
-
-      const attemptErrors: string[] = [];
-      for (const spec of candidateSpecs) {
-        const maxAttempts = spec.model === "gemini-3.5-flash-lite" ? 2 : 1;
-        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            const timeoutPromise = new Promise<never>((_, reject) => {
-              timer = setTimeout(
-                () => reject(new Error(`Gemini API call timed out (${spec.model})`)),
-                spec.timeoutMs
-              );
-            });
-            const interactionPromise = gemini.interactions.create({
-              model: spec.model,
-              input: interactionInput as any,
-              system_instruction: systemPrompt,
-              generation_config: {
-                thinking_level: spec.thinkingLevel,
-              },
-              store: false,
-            });
-
-            const interaction = await Promise.race([interactionPromise, timeoutPromise]);
-            const rawReply = (interaction?.output_text || "").trim();
-
-            if (rawReply) {
-              const { cleanReply, action: aiAction } = parseStructuredAction(rawReply);
-              const rawCommand = aiAction || detectedCommand || undefined;
-              const gated = applyActionGateToCommand(rawCommand, message);
-              const baseReply = cleanReply || rawReply;
-              const finalReply = gated.blockedReason
-                ? `[KERNEL ACTION GATE // BLOCKED] ${gated.blockedReason}`
-                : gated.pendingConfirmation
-                ? `${baseReply}\n\n[APPROVAL REQUIRED] ${gated.pendingConfirmation.text}`
-                : baseReply;
-              const latencyMs = Date.now() - startTime;
-              memoryAgent.recordInteraction(message, finalReply).catch(console.error);
-
-              return {
-                reply: finalReply,
-                commandExecuted: gated.command,
-                pendingConfirmation: gated.pendingConfirmation,
-                actionBlocked: Boolean(gated.blockedReason),
-                latencyMs,
-                tokens: Math.max(16, finalReply.split(/\s+/).length),
-                model: spec.model,
-                provider: "gemini_flash",
-              };
-            }
-          } catch (err: any) {
-            const errMsg = err?.message || String(err);
-            attemptErrors.push(`${spec.model}: ${errMsg.slice(0, 100)}`);
-            const isTransient =
-              errMsg.includes("503") ||
-              errMsg.includes("high demand") ||
-              errMsg.includes("UNAVAILABLE") ||
-              errMsg.includes("429");
-            if (isTransient && attempt < maxAttempts) {
-              await new Promise((r) => setTimeout(r, 450 + Math.floor(Math.random() * 250)));
-              continue;
-            }
-            break;
-          } finally {
-            if (timer) clearTimeout(timer);
-          }
-        }
+      if (inference.error) {
+        console.info(`[AssistantService] Provider manager unavailable (${inference.error.slice(0, 180)}), serving fluid local response.`);
       }
-      if (attemptErrors.length > 0) {
-        console.info(
-          `[AssistantService] Cloud models busy (${attemptErrors.join(" | ")}), serving fluid local response.`
-        );
-      }
+    } catch (err: any) {
+      console.info(`[AssistantService] Provider manager error (${err?.message || String(err)}), serving fluid local response.`);
     }
 
     // Default local dialogue fallback if Gemini Flash is unreachable

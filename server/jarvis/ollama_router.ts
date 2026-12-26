@@ -21,7 +21,7 @@ export interface OllamaRouteResponse {
   reachable?: boolean;
   error?: string;
   model: string;
-  source: "OLLAMA_LOCAL" | "LOCAL_FALLBACK_ENGINE";
+  source: "OLLAMA_LOCAL" | "LOCAL_FALLBACK_ENGINE" | "GEMINI_CLOUD" | "GROQ_LPU" | "OPENROUTER";
   output: string;
   tokensGenerated: number;
   durationMs: number;
