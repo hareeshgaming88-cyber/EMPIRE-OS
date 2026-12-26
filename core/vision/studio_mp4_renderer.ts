@@ -114,6 +114,48 @@ function runFfmpeg(args: string[], timeoutMs = 240000, env?: NodeJS.ProcessEnv):
   });
 }
 
+function probeMediaDuration(filePath: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", filePath],
+      { stdio: ["ignore", "pipe", "ignore"] }
+    );
+    let out = "";
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      resolve(null);
+    }, 8000);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      out += chunk.toString();
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const value = parseFloat(out.trim());
+      resolve(Number.isFinite(value) && value > 0 ? value : null);
+    });
+  });
+}
+
+// Build an ffmpeg atempo chain for any speed-up factor (each link stays in 0.5x-2x).
+function buildAtempoChain(speed: number): string {
+  const clamped = Math.max(0.5, Math.min(6, speed));
+  const stages: number[] = [];
+  let remaining = clamped;
+  while (remaining > 2.0) {
+    stages.push(2.0);
+    remaining /= 2.0;
+  }
+  if (remaining > 1.001) stages.push(remaining);
+  return stages.map((s) => `atempo=${s.toFixed(4)}`).join(",");
+}
+
 function dimensionsFor(resolution: "1080p" | "4k", aspectRatio: string) {
   const fourK = resolution === "4k";
   if (aspectRatio === "9:16") {
@@ -950,12 +992,23 @@ export async function renderStudioMp4(input: StudioRenderInput): Promise<StudioR
         }
 
         if (sourcePath) {
+          // Opening hook: keep the exported hook close to 3s without cutting speech.
+          // If narration is longer than the hook slot, gently speed it up to fit the full sentence.
+          const isHookScene = i === 0 || Boolean(scene.isHook);
+          let audioFilter = `apad=whole_dur=${dur.toFixed(2)},atrim=0:${dur.toFixed(2)},aresample=44100`;
+          if (isHookScene) {
+            const sourceDuration = await probeMediaDuration(sourcePath);
+            if (sourceDuration && sourceDuration > dur + 0.05) {
+              const speed = sourceDuration / Math.max(1.5, dur);
+              audioFilter = `${buildAtempoChain(speed)},apad=whole_dur=${dur.toFixed(2)},atrim=0:${dur.toFixed(2)},aresample=44100`;
+            }
+          }
           await runFfmpeg([
             "-y",
             "-i",
             sourcePath,
             "-af",
-            `apad=whole_dur=${dur.toFixed(2)},atrim=0:${dur.toFixed(2)},aresample=44100`,
+            audioFilter,
             "-ac",
             "2",
             "-c:a",

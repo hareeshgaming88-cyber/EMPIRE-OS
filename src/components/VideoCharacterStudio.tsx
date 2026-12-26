@@ -1218,8 +1218,14 @@ export const VideoCharacterStudio: React.FC = () => {
 
   // Awaits full image download + decode with automatic retry & SVG fallback so no scene renders blank
   const loadImageWithRetry = useCallback(
-    async (primaryUrl?: string, fallbackUrl?: string): Promise<string | undefined> => {
-      const attemptLoad = (url: string): Promise<boolean> =>
+    async (primaryUrl?: string, fallbackUrl?: string, expectedAspect?: AspectFormat): Promise<string | undefined> => {
+      const matchesExpectedAspect = (img: HTMLImageElement): boolean => {
+        if (!expectedAspect || !img.naturalWidth || !img.naturalHeight) return true;
+        const target = expectedAspect === "16:9" ? 16 / 9 : 9 / 16;
+        const actual = img.naturalWidth / img.naturalHeight;
+        return Math.abs(actual - target) / target <= 0.18;
+      };
+      const attemptLoad = (url: string, enforceAspect = false): Promise<boolean> =>
         new Promise((resolve) => {
           const img = new Image();
           img.crossOrigin = "anonymous";
@@ -1231,7 +1237,7 @@ export const VideoCharacterStudio: React.FC = () => {
                 await img.decode();
               }
             } catch {}
-            if (img.naturalWidth > 0) {
+            if (img.naturalWidth > 0 && (!enforceAspect || matchesExpectedAspect(img))) {
               sceneImageCacheRef.current.set(url, img);
               resolve(true);
             } else {
@@ -1251,14 +1257,14 @@ export const VideoCharacterStudio: React.FC = () => {
           return primaryUrl;
         }
         for (let attempt = 0; attempt < 2; attempt++) {
-          const ok = await attemptLoad(primaryUrl);
+          const ok = await attemptLoad(primaryUrl, Boolean(expectedAspect));
           if (ok) return primaryUrl;
           await new Promise((r) => setTimeout(r, 400));
         }
       }
 
       if (fallbackUrl) {
-        await attemptLoad(fallbackUrl);
+        await attemptLoad(fallbackUrl, false);
         return fallbackUrl;
       }
       return undefined;
@@ -1657,7 +1663,21 @@ export const VideoCharacterStudio: React.FC = () => {
               voiceGain.connect(recordDestRef.current);
             }
 
-            sceneActiveDurationRef.current = Math.max(2.5, audioBuf.duration + 0.26);
+            // Keep the opening hook close to 3s: speed up only the hook audio when the
+            // neural voice runs long, so every spoken word still plays in full.
+            const isHookScene = idx === 0 || Boolean(scene.isHook);
+            if (isHookScene) {
+              const hookTarget = Math.max(2.6, scene.durationSec || 3.2);
+              const hookRate = Math.min(3, Math.max(1, audioBuf.duration / hookTarget));
+              if (hookRate > 1.02) {
+                try {
+                  source.playbackRate.value = hookRate;
+                } catch {}
+              }
+              sceneActiveDurationRef.current = Math.max(2.5, audioBuf.duration / Math.max(1, hookRate) + 0.22);
+            } else {
+              sceneActiveDurationRef.current = Math.max(2.5, audioBuf.duration + 0.26);
+            }
             setTtsStatusLabel(
               reelLanguage === "english" ? "Buffered English Neural Audio" : "Buffered Malayalam Neural Audio"
             );
@@ -1779,15 +1799,16 @@ export const VideoCharacterStudio: React.FC = () => {
               });
               const item = await res.json();
               if (item?.success) {
-                imageUrl = item.imageUrl;
+                // Quota/placeholder responses never become scene visuals: use generated vector art.
+                imageUrl = item.usedFallback ? item.fallbackSvgDataUrl : item.imageUrl;
                 pollinationsUrl = item.pollinationsUrl;
                 fallbackSvgDataUrl = item.fallbackSvgDataUrl;
-                artModel = item.model;
+                artModel = item.usedFallback ? "generated-vector-art" : item.model;
               }
             } catch {}
           }
 
-          const readyUrl = await loadImageWithRetry(imageUrl, fallbackSvgDataUrl);
+          const readyUrl = await loadImageWithRetry(imageUrl, fallbackSvgDataUrl, reel.aspectRatio);
           updatedScenes[idx] = {
             ...sc,
             imageUrl: readyUrl || fallbackSvgDataUrl || imageUrl,
@@ -1907,7 +1928,9 @@ export const VideoCharacterStudio: React.FC = () => {
           const item = await r.json();
           if (mountGenId !== generationIdRef.current || !item?.success) return;
 
-          const readyUrl = await loadImageWithRetry(item.imageUrl, item.fallbackSvgDataUrl);
+          // Skip the Pollinations URL when the server reports quota/placeholder fallback.
+          const mountPrimary = item.usedFallback ? undefined : item.imageUrl;
+          const readyUrl = await loadImageWithRetry(mountPrimary, item.fallbackSvgDataUrl, "16:9");
           if (mountGenId !== generationIdRef.current) return;
 
           loadedVisualCount += 1;
@@ -1919,10 +1942,10 @@ export const VideoCharacterStudio: React.FC = () => {
               i === idx
                 ? {
                     ...cur,
-                    imageUrl: readyUrl || item.fallbackSvgDataUrl || item.imageUrl,
+                    imageUrl: readyUrl || item.fallbackSvgDataUrl,
                     pollinationsUrl: item.pollinationsUrl,
                     fallbackSvgDataUrl: item.fallbackSvgDataUrl,
-                    artModel: item.model,
+                    artModel: item.usedFallback ? "generated-vector-art" : item.model,
                   }
                 : cur
             );
@@ -2093,13 +2116,26 @@ export const VideoCharacterStudio: React.FC = () => {
 
   // Viral Reels Pipeline: Purge old -> aiProviderManager hook/script/captions -> HD visuals / Motion Graphics -> synced narration
   const handleGenerateStoryReel = useCallback(
-    async (overrideGenre?: ViralGenreId, overridePrompt?: string, autoPlay: boolean = false) => {
+    async (
+      overrideGenre?: ViralGenreId,
+      overridePrompt?: string,
+      autoPlay: boolean = false,
+      overrideOptions?: {
+        language?: ReelLanguage;
+        aspectFormat?: AspectFormat;
+        planData?: any;
+        productImages?: string[];
+      }
+    ) => {
       const activeGenre = overrideGenre || selectedGenre;
       const genreConf = VIRAL_GENRE_CONFIG[activeGenre];
       const activeMood = moodForViralGenre(activeGenre);
-      const activeLanguage = selectedLanguage;
+      const activeLanguage = overrideOptions?.language || selectedLanguage;
       const activePrompt = overridePrompt !== undefined ? overridePrompt : customPrompt;
-      const activeFormat = aspectFormat;
+      const activeFormat = overrideOptions?.aspectFormat || aspectFormat;
+      const productImages = (overrideOptions?.productImages || []).filter(
+        (img) => typeof img === "string" && img.length > 0
+      );
 
       // Step 0: Purge any previous scenes, audio/video playback, caches, and SQLite project queue
       await purgePreviousProject({ keepPrompt: true, silent: true });
@@ -2116,25 +2152,32 @@ export const VideoCharacterStudio: React.FC = () => {
       try {
         const promptText = activePrompt.trim() || genreConf.defaultPrompt;
 
-        const res = await fetch("/api/video/viral-plan", {
-          method: "POST",
-          signal: runController.signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: promptText,
-            genre: activeGenre,
-            language: activeLanguage,
-            targetDurationSec: 26,
-            aspectRatio: activeFormat,
-            fps: 30,
-            clearPrevious: true,
-          }),
-        });
-        const data = await res.json();
-        if (runGenId !== generationIdRef.current) return;
-        if (!res.ok || !data.success || !Array.isArray(data.scenes) || data.scenes.length === 0) {
-          throw new Error(data.error || "Viral story planning failed.");
+        let data: any;
+        if (overrideOptions?.planData && Array.isArray(overrideOptions.planData.scenes) && overrideOptions.planData.scenes.length > 0) {
+          // Product reel script arrives pre-built from the Meesho Studio pipeline.
+          data = { ...overrideOptions.planData, success: true };
+        } else {
+          const res = await fetch("/api/video/viral-plan", {
+            method: "POST",
+            signal: runController.signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt: promptText,
+              genre: activeGenre,
+              language: activeLanguage,
+              targetDurationSec: 26,
+              aspectRatio: activeFormat,
+              fps: 30,
+              clearPrevious: true,
+            }),
+          });
+          data = await res.json();
+          if (runGenId !== generationIdRef.current) return;
+          if (!res.ok || !data.success || !Array.isArray(data.scenes) || data.scenes.length === 0) {
+            throw new Error(data.error || "Viral story planning failed.");
+          }
         }
+        if (runGenId !== generationIdRef.current) return;
 
         const allowedMotions = ["ORBITAL", "WARP", "RADAR", "CINEMATIC_PAN", "ZOOM_IN", "PAN_LEFT"];
         const projectTitle = data.title || data.titleMl || `${genreConf.label} Viral Reel`;
@@ -2214,8 +2257,22 @@ export const VideoCharacterStudio: React.FC = () => {
           scenes: builtScenes,
         });
 
-        // Fetch scene visuals: LLM motion graphics OR HD Pollinations photos with progress + fallback
+        // Fetch scene visuals: uploaded product photos, LLM motion graphics OR HD Pollinations photos
         const visualPromises = builtScenes.map(async (sc, idx) => {
+          if (productImages.length > 0) {
+            const productImage = productImages[idx % productImages.length];
+            await loadImageWithRetry(productImage, undefined);
+            if (runGenId !== generationIdRef.current) return null;
+            visualLoadedCount += 1;
+            setVisualProgress({ loaded: visualLoadedCount, total: totalScenes });
+            setGenStage(`Loading product visuals (${visualLoadedCount}/${totalScenes})...`);
+            return {
+              motionGraphics: undefined,
+              imageUrl: productImage,
+              fallbackSvgDataUrl: productImage,
+              artModel: "uploaded-product-image",
+            };
+          }
           if (visualMode === "motion_graphics") {
             let spec: MotionGraphicsSpec | null = null;
             let model = "motion-graphics-canvas";
@@ -2282,9 +2339,12 @@ export const VideoCharacterStudio: React.FC = () => {
 
           if (runGenId !== generationIdRef.current) return null;
 
+          // On Pollinations quota/placeholder, skip its URL completely and show generated vector art.
+          const primaryUrl = photoItem?.usedFallback ? undefined : photoItem?.imageUrl;
           const readyUrl = await loadImageWithRetry(
-            photoItem?.imageUrl,
-            photoItem?.fallbackSvgDataUrl
+            primaryUrl,
+            photoItem?.fallbackSvgDataUrl,
+            activeFormat
           );
           if (runGenId !== generationIdRef.current) return null;
 
@@ -2298,10 +2358,12 @@ export const VideoCharacterStudio: React.FC = () => {
 
           return {
             motionGraphics: undefined as MotionGraphicsSpec | undefined,
-            imageUrl: readyUrl || photoItem?.fallbackSvgDataUrl || photoItem?.imageUrl,
+            imageUrl: readyUrl || photoItem?.fallbackSvgDataUrl,
             pollinationsUrl: photoItem?.pollinationsUrl,
             fallbackSvgDataUrl: photoItem?.fallbackSvgDataUrl,
-            artModel: photoItem?.model || "pollinations-flux-hd",
+            artModel: photoItem?.usedFallback
+              ? "generated-vector-art"
+              : photoItem?.model || "pollinations-flux-hd",
           };
         });
 
@@ -2359,9 +2421,19 @@ export const VideoCharacterStudio: React.FC = () => {
               speechSegments: Array.isArray(ttsItem?.segments)
                 ? ttsItem.segments
                 : splitClientMalayalamSegments(primaryNarration),
-              durationSec: audioDurationSec
-                ? Math.max(sc.durationSec, Math.round((audioDurationSec - 0.55) * 10) / 10)
-                : sc.durationSec,
+              durationSec: (() => {
+                if (!audioDurationSec) return sc.durationSec;
+                const isHookScene = idx === 0 || Boolean(sc.isHook);
+                if (isHookScene) {
+                  // Keep the exported hook near 3s. Longer neural narration is sped up
+                  // in preview and in the MP4 renderer, never trimmed mid-sentence.
+                  const rawDur = Math.max(1.0, audioDurationSec - 0.7);
+                  if (rawDur <= 3.0) return 3.0;
+                  if (rawDur <= 3.5) return Math.round(rawDur * 10) / 10;
+                  return 3.2;
+                }
+                return Math.max(sc.durationSec, Math.round((audioDurationSec - 0.55) * 10) / 10);
+              })(),
             };
           })
         );
@@ -2402,10 +2474,15 @@ export const VideoCharacterStudio: React.FC = () => {
         reelDataRef.current = generatedReel;
         setReelData(generatedReel);
 
+        const vectorArtCount = Math.max(0, totalScenes - motionGraphicsCount - photorealSuccessCount);
         const visualSummary =
-          visualMode === "motion_graphics"
+          productImages.length > 0
+            ? `${productImages.length} product photo${productImages.length > 1 ? "s" : ""}`
+            : visualMode === "motion_graphics"
             ? `${motionGraphicsCount} motion graphics scenes`
-            : `${photorealSuccessCount} HD photos`;
+            : photorealSuccessCount > 0
+            ? `${photorealSuccessCount} HD photos${vectorArtCount ? ` + ${vectorArtCount} generated art` : ""}`
+            : `${vectorArtCount} generated vector art scenes`;
         const plannerLabel = viralMeta.usedFallback
           ? "built-in viral hook engine"
           : `${viralMeta.provider || "aiProviderManager"} · ${viralMeta.model || "viral script"}`;
@@ -2803,6 +2880,20 @@ export const VideoCharacterStudio: React.FC = () => {
       }
       setRenderedMp4Url(data.url);
       setRenderedMp4FileName(data.fileName || `viral-reel-${exportResolution}.mp4`);
+      try {
+        const latestReel = {
+          fileName: data.fileName,
+          url: data.url,
+          width: data.width,
+          height: data.height,
+          durationSec: data.durationSec,
+          aspectRatio: exportAspect,
+          title: hydrated.title,
+          renderedAt: Date.now(),
+        };
+        localStorage.setItem("empire_latest_reel_mp4", JSON.stringify(latestReel));
+        window.dispatchEvent(new CustomEvent("empire:reel-rendered", { detail: latestReel }));
+      } catch {}
       showNotice(
         `Viral ${String(data.resolution || exportResolution).toUpperCase()} MP4 ready (${data.width}×${data.height}, ${data.durationSec}s) — burned pop-up subtitles${data.hasSubtitles === false ? " (font fallback)" : ""}, ducked BGM & subtle SFX.`
       );
@@ -2858,7 +2949,39 @@ export const VideoCharacterStudio: React.FC = () => {
         const promptArg = typeof params.prompt === "string" ? params.prompt : undefined;
         if (promptArg !== undefined) setCustomPrompt(promptArg);
         const shouldAutoPlay = params.autoPlay !== false;
-        await generateReelRef.current(genreArg, promptArg, shouldAutoPlay);
+
+        // Meesho Growth Studio pipeline: pre-built 4-beat promo script + product photos.
+        const planData = params.meeshoScript || params.planData || undefined;
+        const rawLanguage = String(planData?.language || params.language || "").toLowerCase();
+        const languageArg: ReelLanguage | undefined =
+          rawLanguage === "english" ? "english" : rawLanguage === "malayalam" ? "malayalam" : rawLanguage === "bilingual" ? "bilingual" : undefined;
+        const aspectArg: AspectFormat | undefined = planData
+          ? "9:16"
+          : params.aspectRatio === "16:9"
+          ? "16:9"
+          : params.aspectRatio === "9:16"
+          ? "9:16"
+          : undefined;
+        const productImages = Array.isArray(params.productImages)
+          ? params.productImages.filter((img: any) => typeof img === "string" && img.length > 0)
+          : Array.isArray(planData?.productImages)
+          ? planData.productImages.filter((img: any) => typeof img === "string" && img.length > 0)
+          : [];
+        if (planData) {
+          if (!genreArg) {
+            genreArg = "tech";
+            setSelectedGenre("tech");
+          }
+          setAspectFormat("9:16");
+          if (languageArg) setSelectedLanguage(languageArg);
+          setVisualProgress(null);
+        }
+        await generateReelRef.current(genreArg, promptArg, shouldAutoPlay, {
+          language: languageArg,
+          aspectFormat: aspectArg,
+          planData,
+          productImages,
+        });
       }
     });
   }, []);

@@ -87,6 +87,16 @@ import {
 import { generateMalayalamVoiceover } from "./core/vision/edge_tts_engine";
 import { generateMotionGraphicsSpec } from "./core/vision/motion_graphics_engine";
 import { renderStudioMp4 } from "./core/vision/studio_mp4_renderer";
+import {
+  calculateMeeshoProfit,
+  generateMeeshoReelScript,
+  researchWinningProducts,
+} from "./core/meesho/meesho_studio_engine";
+import {
+  getInstagramConfig,
+  listInstagramJobs,
+  publishInstagramReel,
+} from "./server/social/instagram_service";
 
 dotenv.config();
 
@@ -3443,6 +3453,97 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
         success: false,
         error: err?.message || "Failed to clear video projects and queue",
       });
+    }
+  });
+
+  // API: Meesho Affiliate & Dropshipping Growth Studio
+  app.post("/api/meesho/product-research", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = await researchWinningProducts({
+        niche: typeof body.niche === "string" ? body.niche : typeof body.category === "string" ? body.category : typeof body.prompt === "string" ? body.prompt : undefined,
+        category: typeof body.category === "string" ? body.category : undefined,
+        budget: body.budget !== undefined ? Number(body.budget) : undefined,
+        language: typeof body.language === "string" ? body.language : undefined,
+        prompt: typeof body.prompt === "string" ? body.prompt : undefined,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Meesho product research failed" });
+    }
+  });
+
+  const handleMeeshoReelScript = async (req: any, res: any) => {
+    try {
+      const body = req.body || {};
+      const result = await generateMeeshoReelScript({
+        productName: typeof body.productName === "string" ? body.productName : typeof body.title === "string" ? body.title : undefined,
+        description: typeof body.description === "string" ? body.description : undefined,
+        price: body.price,
+        mrp: body.mrp,
+        offer: typeof body.offer === "string" ? body.offer : undefined,
+        linkInBio: typeof body.linkInBio === "string" ? body.linkInBio : undefined,
+        category: typeof body.category === "string" ? body.category : undefined,
+        language: body.language,
+        imageUrls: Array.isArray(body.imageUrls) ? body.imageUrls : undefined,
+        imageCount: Number(body.imageCount) || undefined,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Meesho reel script generation failed" });
+    }
+  };
+  app.post("/api/meesho/reel-script", handleMeeshoReelScript);
+  app.post("/api/meesho/script", handleMeeshoReelScript);
+
+  app.post("/api/meesho/profit-calculator", (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = calculateMeeshoProfit({
+        supplierPrice: Number(body.supplierPrice ?? body.supplier_price ?? 0),
+        sellingPrice: Number(body.sellingPrice ?? body.selling_price ?? 0),
+        adCost: Number(body.adCost ?? body.ad_cost ?? 0),
+        returnRatePct: Number(body.returnRatePct ?? body.returnRate ?? body.return_rate_pct ?? 0),
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || "Profit calculation failed" });
+    }
+  });
+
+  // API: Instagram Graph API Publishing Bridge (publish or schedule generated 9:16 Reels)
+  app.get("/api/social/instagram-publish", (_req, res) => {
+    const config = getInstagramConfig();
+    res.json({
+      success: true,
+      ...config,
+      requiredEnv: ["INSTAGRAM_ACCESS_TOKEN", "INSTAGRAM_ACCOUNT_ID"],
+      optionalEnv: ["PUBLIC_BASE_URL", "INSTAGRAM_API_VERSION"],
+      jobs: listInstagramJobs(),
+    });
+  });
+
+  app.post("/api/social/instagram-publish", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const protocol = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] || req.protocol || "https";
+      const host = (req.headers["x-forwarded-host"] as string | undefined)?.split(",")[0] || req.get("host") || "";
+      const baseUrl = host ? `${protocol}://${host}` : undefined;
+      const result = await publishInstagramReel({
+        fileName: typeof body.fileName === "string" ? body.fileName : undefined,
+        videoUrl: typeof body.videoUrl === "string" ? body.videoUrl : undefined,
+        caption: typeof body.caption === "string" ? body.caption : typeof body.captionWithHashtags === "string" ? body.captionWithHashtags : undefined,
+        scheduledAt: typeof body.scheduledAt === "string" && body.scheduledAt.trim() ? body.scheduledAt.trim() : undefined,
+        shareToFeed: typeof body.shareToFeed === "boolean" ? body.shareToFeed : undefined,
+        coverUrl: typeof body.coverUrl === "string" ? body.coverUrl : undefined,
+        thumbOffsetMs: body.thumbOffsetMs !== undefined ? Number(body.thumbOffsetMs) : undefined,
+        baseUrl,
+        videoDir: videoRenderingEngine.getOutputDir(),
+      });
+      const { httpStatus, ...payload } = result;
+      res.status(httpStatus || 200).json(payload);
+    } catch (err: any) {
+      res.status(500).json({ success: false, status: "upstream_error", error: err?.message || "Instagram publish failed" });
     }
   });
 

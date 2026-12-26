@@ -345,6 +345,18 @@ class AppHealthService {
         supportedActions: ["open", "clear_project", "set_prompt", "plan_story", "generate_story", "play_reel", "export_video"],
       },
       {
+        key: "meesho_studio",
+        label: "Meesho Affiliate & Dropshipping Growth Studio",
+        group: "workspace",
+        status: "healthy",
+        summary:
+          "Winning product research via aiProviderManager, exact Profit Margin & RTO calculator, 4-beat Malayalam product Reel scripts with Send to Video Studio, and Instagram Graph API publishing/scheduling with manual download.",
+        missingFeatures: [
+          "Instagram publishing requires INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_ACCOUNT_ID in .env plus a public HTTPS PUBLIC_BASE_URL.",
+        ],
+        supportedActions: ["open", "research_products", "calculate_profit", "generate_reel_script", "open_publish"],
+      },
+      {
         key: "mobile_simulator",
         label: "Mobile Simulator (Flutter)",
         group: "system_hub",
@@ -530,6 +542,7 @@ class AppHealthService {
       `  * trading_assistant: open, set_news_query, fetch_news\n` +
       `  * video_tools: open, set_script_topic, generate_script, set_subtitle_lang\n` +
       `  * video_studio: open, set_prompt, plan_story, generate_story, play_reel, export_video\n` +
+      `  * meesho_studio: open, research_products, calculate_profit, generate_reel_script, open_publish\n` +
       `  * game_engine: open, spawn_wave, speed_boost, reset_game, pause, resume\n` +
       `  * project_agent: open, create_sprint_task\n` +
       `  * mobile_simulator: open, flutter_hot_reload\n` +

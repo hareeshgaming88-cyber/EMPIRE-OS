@@ -29,6 +29,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  ShoppingBag,
   Sparkles,
   TrendingUp,
   Wifi,
@@ -41,6 +42,7 @@ import { DesignHelperTab } from "./studio/DesignHelperTab";
 import { TradingAssistantTab } from "./studio/TradingAssistantTab";
 import { VideoToolsTab } from "./studio/VideoToolsTab";
 import { VideoCharacterStudio } from "./VideoCharacterStudio";
+import { MeeshoGrowthStudio } from "./studio/MeeshoGrowthStudio";
 import { GameCanvasEngine } from "./GameCanvasEngine";
 import { SecondBrainDashboard } from "../interface/SecondBrainDashboard";
 import { ProjectTaskAgentView } from "./ProjectTaskAgentView";
@@ -185,6 +187,7 @@ const CORE_DOCK_IDS = [
   "design_helper",
   "trading_assistant",
   "video_studio",
+  "meesho_studio",
   "video_tools",
   "arch_studio_3d",
   "game_engine",
@@ -271,6 +274,22 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
     zIndex: 101,
     position: { x: 84, y: 24 },
     size: { width: 880, height: 635 },
+  },
+  meesho_studio: {
+    id: "meesho_studio",
+    healthKey: "meesho_studio",
+    title: "Meesho Affiliate & Dropshipping Growth Studio",
+    shortLabel: "Meesho Growth",
+    hudTag: "SHOP-10",
+    category: "creative",
+    glow: "#F97316",
+    icon: ShoppingBag,
+    isOpen: false,
+    isMinimized: false,
+    isMaximized: false,
+    zIndex: 101,
+    position: { x: 96, y: 30 },
+    size: { width: 940, height: 640 },
   },
   video_tools: {
     id: "video_tools",
@@ -596,6 +615,14 @@ function resolveWindowId(rawTarget: string): string | null {
     video_studio: "video_studio",
     ai_video_studio: "video_studio",
     character_studio: "video_studio",
+    meesho_studio: "meesho_studio",
+    meesho: "meesho_studio",
+    meesho_growth: "meesho_studio",
+    meesho_growth_studio: "meesho_studio",
+    affiliate_studio: "meesho_studio",
+    dropshipping: "meesho_studio",
+    dropshipping_studio: "meesho_studio",
+    growth_studio: "meesho_studio",
     video_tools: "video_tools",
     video: "video_tools",
     arch_studio_3d: "arch_studio_3d",
@@ -883,7 +910,13 @@ export const CyberpunkDesktopOs: React.FC<{
       });
       return nextZ;
     });
-  }, [openSystemSettingsAt]);
+    if (isMobile) {
+      window.setTimeout(() => {
+        const card = document.querySelector(`[data-window-card="${id}"]`);
+        card?.scrollIntoView({ block: "start", behavior: "auto" });
+      }, 60);
+    }
+  }, [openSystemSettingsAt, isMobile]);
 
   navigateFromJarvisRef.current = (rawTarget: string) => {
     const sysTarget = resolveSystemSettingsTarget(rawTarget);
@@ -1015,6 +1048,14 @@ export const CyberpunkDesktopOs: React.FC<{
         return <TradingAssistantTab />;
       case "video_studio":
         return <VideoCharacterStudio />;
+      case "meesho_studio":
+        return (
+          <MeeshoGrowthStudio
+            onOpenVideoStudio={() => {
+              navigateFromJarvisRef.current("video_studio");
+            }}
+          />
+        );
       case "video_tools":
         return <VideoToolsTab />;
       case "arch_studio_3d":
@@ -1160,6 +1201,7 @@ export const CyberpunkDesktopOs: React.FC<{
   };
 
   const openWindowsList = Object.values(windows).filter((w) => w.isOpen && !w.isMinimized);
+  const topWindowId = [...openWindowsList].sort((a, b) => b.zIndex - a.zIndex)[0]?.id || "";
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#020617] font-sans text-cyan-50 select-none">
@@ -1709,7 +1751,10 @@ export const CyberpunkDesktopOs: React.FC<{
                 return (
                   <div
                     key={win.id}
-                    onClick={() => focusWindow(win.id)}
+                    data-window-card={win.id}
+                    onClick={() => {
+                      if (win.id !== topWindowId) focusWindow(win.id);
+                    }}
                     className="jarvis-hud-outer"
                   >
                     <div className="jarvis-hud-inner flex flex-col jarvis-scanlines">

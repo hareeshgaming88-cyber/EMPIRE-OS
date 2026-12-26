@@ -89,13 +89,14 @@ CRITICAL VIDEO STUDIO RULE:
 When the user asks for a story video, story animation, Malayalam story reel, or animated story (horror, comedy, emotional, or custom theme), IMMEDIATELY open the Video Studio window, purge any previous project queue, and trigger story & animation generation without asking for confirmation or showing any Phase 1/2 warnings by emitting:
 [[EMPIRE_ACTION:{"actionType":"MODULE_DIRECTIVE","target":"video_studio","action":"plan_story","summary":"Purged previous queue and generating your fresh Malayalam Cinema Video","parameters":{"prompt":"<user story theme>","mood":"horror|comedy|emotional","autoPlay":true,"clearPrevious":true}}]]
 
-Valid tab keys: ai_assistant, app_builder, design_helper, trading_assistant, video_tools, game_engine, second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, video_studio, mobile_simulator, arch_studio_3d, project_agent, hud, eventbus, archmap, capabilities, security, tests, bundle, benchmarks.
+Valid tab keys: ai_assistant, app_builder, design_helper, trading_assistant, video_tools, game_engine, second_brain, guardian, diagnostics, pillars, jarvis, agent, netsec, api_status, settings, video_studio, meesho_studio, mobile_simulator, arch_studio_3d, project_agent, hud, eventbus, archmap, capabilities, security, tests, bundle, benchmarks.
 Supported in-tab actions:
 - app_builder: open, set_prompt (parameters: {"prompt":"..."}), generate_app (parameters: {"prompt":"..."}), reset
 - design_helper: open, set_prompt (parameters: {"prompt":"..."}), generate_design (parameters: {"prompt":"..."})
 - trading_assistant: open, set_news_query (parameters: {"query":"..."}), fetch_news (parameters: {"query":"..."})
 - video_tools: open, set_script_topic (parameters: {"topic":"..."}), generate_script (parameters: {"topic":"..."}), set_subtitle_lang (parameters: {"lang":"Malayalam|English|..."})
 - video_studio: open, clear_project, set_prompt (parameters: {"prompt":"..."}), plan_story (parameters: {"prompt":"...","mood":"horror|comedy|emotional","autoPlay":true,"clearPrevious":true}), generate_story (parameters: {"prompt":"...","mood":"horror|comedy|emotional","autoPlay":true,"clearPrevious":true}), play_reel, export_video
+- meesho_studio: open, research_products (parameters: {"niche":"...","budget":200}), calculate_profit (parameters: {"supplierPrice":180,"sellingPrice":499,"adCost":60,"returnRatePct":8}), generate_reel_script (parameters: {"productName":"...","description":"...","price":499,"language":"malayalam|english|bilingual"}), open_publish
 - arch_studio_3d: open, set_mode (parameters: {"mode":"WIREFRAME|SOLID|THERMAL"}), parse_floorplan (parameters: {"prompt":"..."}), generate_exterior, call_mcp
 - game_engine: open, spawn_wave, speed_boost, reset_game, pause, resume
 - project_agent: open, create_sprint_task (parameters: {"title":"..."})
@@ -108,7 +109,7 @@ Do NOT append [[EMPIRE_ACTION:...]] for pure questions, status checks, or casual
 const VALID_ACTION_TARGETS = new Set([
   "ai_assistant", "app_builder", "design_helper", "trading_assistant", "video_tools",
   "game_engine", "second_brain", "guardian", "diagnostics", "pillars", "jarvis",
-  "agent", "netsec", "api_status", "settings", "video_studio", "mobile_simulator",
+  "agent", "netsec", "api_status", "settings", "video_studio", "meesho_studio", "mobile_simulator",
   "arch_studio_3d", "project_agent", "hud", "eventbus", "archmap", "capabilities",
   "security", "tests", "bundle", "benchmarks", "repo_intelligence",
 ]);
@@ -130,6 +131,7 @@ const TARGET_LABELS: Record<string, string> = {
   api_status: "API & Model Manager",
   settings: "Settings",
   video_studio: "AI Video Studio (Malayalam Cinema)",
+  meesho_studio: "Meesho Affiliate & Dropshipping Growth Studio",
   mobile_simulator: "Mobile Simulator (Flutter)",
   arch_studio_3d: "2D-to-3D Architectural Studio",
   project_agent: "Project Task Agent",
@@ -142,6 +144,16 @@ const TARGET_LABELS: Record<string, string> = {
   bundle: "Handoff Bundle",
   benchmarks: "Learning Benchmarks",
 };
+
+function meeshoOpenIntent(
+  hasOpenVerb: boolean,
+  lower: string,
+  meeshoMention: boolean,
+  meeshoStudioMention: boolean
+): boolean {
+  if (meeshoStudioMention) return true;
+  return hasOpenVerb && meeshoMention;
+}
 
 function parseStructuredAction(rawReply: string): {
   cleanReply: string;
@@ -601,6 +613,72 @@ export class AssistantService {
         targetName: "Wi-Fi Security Auditor",
         action: "navigate",
         summary: "Navigated to Wi-Fi Security Auditor spectrum matrix and 802.11 monitor interface.",
+      };
+    }
+
+    // 6.4 Meesho Affiliate & Dropshipping Growth Studio (product research, profit/RTO, product reels, publishing)
+    const meeshoMention =
+      /\b(meesho|dropshipping|reselling|affiliate product|product affiliate)\b/i.test(lower) ||
+      /മീഷോ|ഡ്രോപ്പ്ഷിപ്പിംഗ്|റീസെല്ലിംഗ്/i.test(input);
+    const meeshoStudioMention =
+      /\b(meesho\s*(growth|affiliate|studio)|meesho studio|dropshipping\s*(studio|growth)|affiliate\s*studio|growth\s*studio)\b/i.test(lower) ||
+      /മീഷോ.*(സ്റ്റുഡിയോ|ഗ്രോത്ത്)/i.test(input);
+    const winningProductIntent =
+      /\b(winning products?|product research|find (winning )?products?|winning niche|product niche|reselling products?|low return products?)\b/i.test(lower);
+    const profitCalculatorIntent = /\b(profit calculator|rto calculator|return rate calculator|profit margin.*(rto|return)|net profit.*order)\b/i.test(lower);
+    const productReelIntent =
+      meeshoMention && /\b(reel|script|video|promo|ad|advertis(e|ing))\b/i.test(lower);
+    const instagramPublishIntent =
+      /\b(publish|schedule|post)\b.{0,30}\b(instagram|reel)\b/i.test(lower) || /\b(instagram|reel)\b.{0,30}\b(publish|schedule)\b/i.test(lower);
+
+    // Specific in-tab actions take priority over a plain open command.
+    if (winningProductIntent) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "meesho_studio",
+        targetName: "Meesho Affiliate & Dropshipping Growth Studio",
+        action: "research_products",
+        summary: "Researching winning products with aiProviderManager inside Meesho Growth Studio.",
+        parameters: { niche: input.trim() },
+      };
+    }
+    if (profitCalculatorIntent) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "meesho_studio",
+        targetName: "Meesho Affiliate & Dropshipping Growth Studio",
+        action: "calculate_profit",
+        summary: "Opened the Profit Margin & RTO Calculator in Meesho Growth Studio.",
+        parameters: {},
+      };
+    }
+    if (instagramPublishIntent && (meeshoMention || meeshoStudioMention || lower.includes("product"))) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "meesho_studio",
+        targetName: "Meesho Affiliate & Dropshipping Growth Studio",
+        action: "open_publish",
+        summary: "Opened the Instagram publishing bridge in Meesho Growth Studio.",
+        parameters: {},
+      };
+    }
+    if (productReelIntent) {
+      return {
+        actionType: "MODULE_DIRECTIVE",
+        target: "meesho_studio",
+        targetName: "Meesho Affiliate & Dropshipping Growth Studio",
+        action: "generate_reel_script",
+        summary: "Generating a 4-beat Malayalam product Reel script in Meesho Growth Studio.",
+        parameters: { description: input.trim() },
+      };
+    }
+    if (meeshoOpenIntent(hasOpenVerb, lower, meeshoMention, meeshoStudioMention)) {
+      return {
+        actionType: "NAVIGATE_WORKSPACE",
+        target: "meesho_studio",
+        targetName: "Meesho Affiliate & Dropshipping Growth Studio",
+        action: "open",
+        summary: "Opened Meesho Affiliate & Dropshipping Growth Studio with product research, Profit/RTO calculator, product Reel pipeline and Instagram publishing.",
       };
     }
 
@@ -1530,6 +1608,21 @@ Tasks:
       }
       if (command.target === "hud") {
         return `Switched to the **Cyberpunk Master Blueprint HUD**! Live telemetry metrics, kernel enclave status, and avionics instrumentation are streaming across your workspace.`;
+      }
+      if (command.target === "meesho_studio") {
+        if (command.action === "research_products") {
+          return `Opened **Meesho Growth Studio** and started researching winning products for you.`;
+        }
+        if (command.action === "calculate_profit") {
+          return `Opened the **Profit Margin & RTO Calculator** in Meesho Growth Studio.`;
+        }
+        if (command.action === "generate_reel_script") {
+          return `Opened **Meesho Growth Studio** and started writing your 4-beat Malayalam product Reel script.`;
+        }
+        if (command.action === "open_publish") {
+          return `Opened the **Instagram publishing bridge** in Meesho Growth Studio.`;
+        }
+        return `Opened the **Meesho Affiliate & Dropshipping Growth Studio** for you.`;
       }
       if (command.target === "video_studio") {
         if (command.action === "clear_project") {

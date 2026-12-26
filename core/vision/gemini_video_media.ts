@@ -1036,6 +1036,98 @@ export function buildPollinationsUrl(
   return `https://image.pollinations.ai/prompt/${encodeURIComponent(finalPrompt)}?width=${width}&height=${height}&model=flux&enhance=true&nologo=true&seed=${seed}`;
 }
 
+interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+/** Reads intrinsic dimensions for PNG, JPEG and WebP without extra dependencies. */
+export function readImageDimensions(buffer: Buffer): ImageDimensions | null {
+  if (buffer.length < 16) return null;
+  // PNG: IHDR chunk
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    const width = buffer.readUInt32BE(16);
+    const height = buffer.readUInt32BE(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  // WebP: RIFF....WEBP
+  if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+    const chunk = buffer.toString("ascii", 12, 16);
+    try {
+      if (chunk === "VP8X" && buffer.length >= 30) {
+        const width = 1 + buffer.readUIntLE(24, 3);
+        const height = 1 + buffer.readUIntLE(27, 3);
+        return { width, height };
+      }
+      if (chunk === "VP8 " && buffer.length >= 30) {
+        const width = buffer.readUInt16LE(26) & 0x3fff;
+        const height = buffer.readUInt16LE(28) & 0x3fff;
+        return { width, height };
+      }
+      if (chunk === "VP8L" && buffer.length >= 25) {
+        const bits = buffer.readUInt32LE(21);
+        const width = (bits & 0x3fff) + 1;
+        const height = ((bits >> 14) & 0x3fff) + 1;
+        return { width, height };
+      }
+    } catch {}
+    return null;
+  }
+  // JPEG: scan SOF markers
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 9 < buffer.length) {
+      if (buffer[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      const marker = buffer[offset + 1];
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        offset += 2;
+        continue;
+      }
+      if (marker === 0xda || marker === 0xd9) break;
+      const segmentLength = buffer.readUInt16BE(offset + 2);
+      if (segmentLength < 2) break;
+      if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        const height = buffer.readUInt16BE(offset + 5);
+        const width = buffer.readUInt16BE(offset + 7);
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      offset += 2 + segmentLength;
+    }
+  }
+  return null;
+}
+
+/**
+ * Rejects quota/placeholder cards that Pollinations sometimes returns as HTTP 200.
+ * Real Flux renders keep the requested dimensions; placeholder cards are square or
+ * use a different aspect ratio, so a strict aspect-ratio check catches them.
+ */
+export function isPollinationsPlaceholderImage(
+  buffer: Buffer,
+  expectedWidth: number,
+  expectedHeight: number
+): boolean {
+  if (expectedWidth <= 0 || expectedHeight <= 0) return false;
+  const dims = readImageDimensions(buffer);
+  if (!dims) return false;
+  const expectedAspect = expectedWidth / expectedHeight;
+  const actualAspect = dims.width / dims.height;
+  const aspectDrift = Math.abs(actualAspect - expectedAspect) / expectedAspect;
+  const widthDrift = Math.abs(dims.width - expectedWidth) / expectedWidth;
+  const heightDrift = Math.abs(dims.height - expectedHeight) / expectedHeight;
+  // Also treat tiny square error cards as placeholders for any non-square target.
+  const isSquarePlaceholder = dims.width === dims.height && Math.abs(expectedAspect - 1) > 0.1;
+  return isSquarePlaceholder || aspectDrift > 0.18 || widthDrift > 0.35 || heightDrift > 0.35;
+}
+
 export function isValidPollinationsUrl(urlStr: string): boolean {
   try {
     const u = new URL(urlStr);
@@ -1087,7 +1179,7 @@ export async function fetchPollinationsImageBuffer(
         throw new Error(`HTTP ${resp.status}`);
       }
       const mimeType = resp.headers.get("content-type") || "image/jpeg";
-      if (!mimeType.startsWith("image/")) {
+      if (!mimeType.startsWith("image/") || mimeType.includes("svg")) {
         throw new Error(`Unexpected content-type: ${mimeType}`);
       }
       const arr = await resp.arrayBuffer();
@@ -1095,6 +1187,23 @@ export async function fetchPollinationsImageBuffer(
       if (buffer.length < 3000) {
         throw new Error(`Image too small (${buffer.length} bytes)`);
       }
+
+      // Pollinations can return HTTP 200 with a fixed-size "Free limit reached" artwork.
+      // Reject it so the caller uses the generated vector/Canvas art instead of showing it.
+      try {
+        const requested = new URL(pollinationsUrl);
+        const expectedWidth = Number(requested.searchParams.get("width")) || 0;
+        const expectedHeight = Number(requested.searchParams.get("height")) || 0;
+        if (isPollinationsPlaceholderImage(buffer, expectedWidth, expectedHeight)) {
+          const dims = readImageDimensions(buffer);
+          eventBusService.emitLog(
+            "VIDEO_POLLINATIONS",
+            `Pollinations placeholder/quota image rejected (${dims ? `${dims.width}x${dims.height}` : "unknown size"}); using generated vector art.`,
+            LogLevel.WARN
+          );
+          return null;
+        }
+      } catch {}
 
       if (pollinationsImageCache.size >= MAX_POLLINATIONS_CACHE) {
         const oldestKey = pollinationsImageCache.keys().next().value;
@@ -1150,11 +1259,12 @@ export async function generatePhotorealisticSceneAsset(params: {
   const pollinationsUrl = buildPollinationsUrl(cleanVisualPrompt, { width, height, seed });
   const fallbackSvgDataUrl = toSvgDataUrl(buildRichThematicSvgFallback(animationType, mood));
 
-  // Try warming server-side cache; if server IP is throttled (402), let browser try pollinationsUrl directly with SVG fallback
+  // Try the server-side cache; on quota/placeholder responses return generated vector art directly.
+  // Never hand the client a Pollinations URL that may resolve to a "Free limit reached" card.
   const fetched = await fetchPollinationsImageBuffer(pollinationsUrl);
   const imageUrl = fetched
     ? `/api/video/pollinations-image?url=${encodeURIComponent(pollinationsUrl)}`
-    : pollinationsUrl;
+    : fallbackSvgDataUrl;
 
   return {
     imageUrl,
@@ -1164,7 +1274,7 @@ export async function generatePhotorealisticSceneAsset(params: {
     width,
     height,
     seed,
-    model: fetched ? "pollinations-flux-hd" : "pollinations-flux-direct",
+    model: fetched ? "pollinations-flux-hd" : "generated-vector-art",
     usedFallback: !fetched,
     animationType,
   };

@@ -214,6 +214,18 @@ export const INITIAL_TAB_REGISTRY: TabHealthEntry[] = [
     supportedActions: ["open", "clear_project", "set_prompt", "plan_story", "generate_story", "play_reel", "export_video"],
   },
   {
+    key: "meesho_studio",
+    label: "Meesho Affiliate & Dropshipping Growth Studio",
+    group: "workspace",
+    status: "healthy",
+    summary:
+      "Winning product research via aiProviderManager, exact Profit Margin & RTO calculator, 4-beat Malayalam product Reel scripts with one-click Send to Video Studio, and Instagram Graph API publishing/scheduling with manual download.",
+    missingFeatures: [
+      "Instagram publishing needs INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_ACCOUNT_ID in .env plus a public HTTPS PUBLIC_BASE_URL.",
+    ],
+    supportedActions: ["open", "research_products", "calculate_profit", "generate_reel_script", "open_publish"],
+  },
+  {
     key: "mobile_simulator",
     label: "Mobile Simulator (Flutter)",
     group: "system_hub",
