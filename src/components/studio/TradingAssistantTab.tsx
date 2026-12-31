@@ -103,7 +103,7 @@ export const TradingAssistantTab: React.FC = () => {
       </div>
 
       <div className="border-b border-slate-800">
-        <div className="flex flex-wrap gap-1.5 -mb-px">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-1.5 -mb-px [-webkit-overflow-scrolling:touch]">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -112,13 +112,13 @@ export const TradingAssistantTab: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-t-lg border-b-2 transition-colors cursor-pointer ${
+                className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium rounded-t-lg border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 touch-manipulation ${
                   active
                     ? "border-sky-400 text-sky-300 bg-slate-900/70"
                     : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/40"
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-4 h-4 shrink-0" />
                 {tab.label}
               </button>
             );

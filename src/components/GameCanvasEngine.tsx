@@ -486,25 +486,31 @@ export const GameCanvasEngine: React.FC = () => {
         )}
 
         {/* Touch Controls for Mobile Screen */}
-        <div className="w-full max-w-2xl mt-3 flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+        <div className="w-full max-w-2xl mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onMouseDown={() => (gameStateRef.current.keys.left = true)}
               onMouseUp={() => (gameStateRef.current.keys.left = false)}
-              onTouchStart={() => (gameStateRef.current.keys.left = true)}
+              onMouseLeave={() => (gameStateRef.current.keys.left = false)}
+              onTouchStart={(e) => { e.preventDefault(); gameStateRef.current.keys.left = true; }}
               onTouchEnd={() => (gameStateRef.current.keys.left = false)}
-              className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-cyan-300 active:bg-cyan-500 active:text-slate-950 min-h-[44px] flex items-center gap-1 font-mono text-xs font-bold"
+              onTouchCancel={() => (gameStateRef.current.keys.left = false)}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-cyan-300 active:bg-cyan-500 active:text-slate-950 min-h-[44px] flex items-center gap-1 font-mono text-xs font-bold touch-none select-none cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>LEFT</span>
             </button>
 
             <button
+              type="button"
               onMouseDown={() => (gameStateRef.current.keys.right = true)}
               onMouseUp={() => (gameStateRef.current.keys.right = false)}
-              onTouchStart={() => (gameStateRef.current.keys.right = true)}
+              onMouseLeave={() => (gameStateRef.current.keys.right = false)}
+              onTouchStart={(e) => { e.preventDefault(); gameStateRef.current.keys.right = true; }}
               onTouchEnd={() => (gameStateRef.current.keys.right = false)}
-              className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-cyan-300 active:bg-cyan-500 active:text-slate-950 min-h-[44px] flex items-center gap-1 font-mono text-xs font-bold"
+              onTouchCancel={() => (gameStateRef.current.keys.right = false)}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-cyan-300 active:bg-cyan-500 active:text-slate-950 min-h-[44px] flex items-center gap-1 font-mono text-xs font-bold touch-none select-none cursor-pointer"
             >
               <span>RIGHT</span>
               <ArrowRight className="w-4 h-4" />
@@ -513,17 +519,20 @@ export const GameCanvasEngine: React.FC = () => {
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={resetGame}
-              className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 touch-manipulation cursor-pointer"
               title="Reset Simulator"
+              aria-label="Reset Simulator"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
 
             <button
+              type="button"
               onMouseDown={spawnLaser}
-              onTouchStart={spawnLaser}
-              className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 active:bg-rose-400 text-white font-hud text-xs font-extrabold flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,0,85,0.4)] min-h-[44px]"
+              onTouchStart={(e) => { e.preventDefault(); spawnLaser(); }}
+              className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 active:bg-rose-400 text-white font-hud text-xs font-extrabold flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,0,85,0.4)] min-h-[44px] touch-none select-none cursor-pointer"
             >
               <Zap className="w-4 h-4" />
               <span>FIRE LASER</span>

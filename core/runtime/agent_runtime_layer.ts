@@ -37,6 +37,7 @@ export class AgentRuntimeLayer {
   private agents: Map<AgentRole, AgentThreadState> = new Map();
   private workerScriptPath: string;
   private heartbeatInterval: NodeJS.Timeout | null = null;
+  private booted = false;
 
   private readonly AGENT_SPECS: AgentDescriptor[] = [
     { role: "SUPERVISOR", name: "Supervisor Sentinel", description: "Top-level plan monitor, health auditor, and failure recovery coordinator.", maxMemoryMb: 256 },
@@ -49,8 +50,6 @@ export class AgentRuntimeLayer {
 
   private constructor() {
     this.workerScriptPath = path.resolve(process.cwd(), "core", "runtime", "agent_worker.cjs");
-    this.bootAllAgents();
-    this.startHeartbeatLoop();
   }
 
   public static getInstance(): AgentRuntimeLayer {
@@ -58,6 +57,13 @@ export class AgentRuntimeLayer {
       AgentRuntimeLayer.instance = new AgentRuntimeLayer();
     }
     return AgentRuntimeLayer.instance;
+  }
+
+  private ensureBooted(): void {
+    if (this.booted) return;
+    this.booted = true;
+    this.bootAllAgents();
+    this.startHeartbeatLoop();
   }
 
   private bootAllAgents(): void {
@@ -168,6 +174,7 @@ export class AgentRuntimeLayer {
     payload: Record<string, any> = {},
     timeoutMs: number = 30000
   ): Promise<T> {
+    this.ensureBooted();
     const state = this.agents.get(role);
     if (!state || !state.worker || state.status !== "ONLINE") {
       throw new Error(`Agent ${role} is currently unavailable (Status: ${state?.status || "UNKNOWN"})`);
@@ -229,6 +236,7 @@ export class AgentRuntimeLayer {
       pendingTasksCount: number;
     }>;
   } {
+    this.ensureBooted();
     const agentsList = Array.from(this.agents.values()).map(a => ({
       role: a.role,
       name: a.name,
@@ -249,6 +257,7 @@ export class AgentRuntimeLayer {
   }
 
   public shutdown(): void {
+    this.booted = false;
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;

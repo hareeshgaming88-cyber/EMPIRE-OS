@@ -377,6 +377,26 @@ class AppHealthService {
         supportedActions: ["open", "set_mode", "parse_floorplan", "generate_exterior"],
       },
       {
+        key: "cgi_assembly_studio",
+        label: "3D CGI Assembly Studio",
+        group: "workspace",
+        status: "healthy",
+        summary: "Procedural PBR Three.js 12-second vehicle assembly studio with highway reflections, golden welding sparks, zero-MP3 Web Audio synthesizer, AI Scene Director (/api/cgi/scene-director), 60fps MediaRecorder export, and Malayalam Video Studio bridge.",
+        missingFeatures: [],
+        supportedActions: ["open", "play", "pause", "replay", "set_preset", "set_camera", "set_aspect", "direct_scene", "export_video", "send_to_video_studio"],
+      },
+      {
+        key: "google_flow",
+        label: "Google Flow Studio",
+        group: "workspace",
+        status: "healthy",
+        summary: "FLOW_ENGINE: ONLINE — Hybrid execution engine supporting local Python google-flow bridge (http://127.0.0.1:8787) and cloud fallback (Gemini Helium enhancer + Pollinations Flux), with JSON bridge to Malayalam Video Studio.",
+        missingFeatures: [
+          "Cloud Veo/Nano Banana require a paid Gemini API key or running the local Python bridge.",
+        ],
+        supportedActions: ["open", "set_prompt", "set_mode", "set_aspect", "set_camera", "enhance_prompt", "generate_video", "generate_frame", "import_cgi_prompt", "send_to_malayalam_studio"],
+      },
+      {
         key: "project_agent",
         label: "Project Task Agent",
         group: "system_hub",
@@ -542,6 +562,7 @@ class AppHealthService {
       `  * trading_assistant: open, set_news_query, fetch_news\n` +
       `  * video_tools: open, set_script_topic, generate_script, set_subtitle_lang\n` +
       `  * video_studio: open, set_prompt, plan_story, generate_story, play_reel, export_video\n` +
+      `  * google_flow: open, set_prompt, set_mode, set_aspect, set_camera, enhance_prompt, generate_video, generate_frame, import_cgi_prompt, send_to_malayalam_studio\n` +
       `  * meesho_studio: open, research_products, calculate_profit, generate_reel_script, open_publish\n` +
       `  * game_engine: open, spawn_wave, speed_boost, reset_game, pause, resume\n` +
       `  * project_agent: open, create_sprint_task\n` +

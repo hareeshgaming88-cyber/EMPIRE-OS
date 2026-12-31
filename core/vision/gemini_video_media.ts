@@ -11,6 +11,7 @@
  */
 
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1141,6 +1142,9 @@ export function isValidPollinationsUrl(urlStr: string): boolean {
   }
 }
 
+const recentPollinationsHashes = new Map<string, string>();
+const MAX_HASH_HISTORY = 32;
+
 export async function fetchPollinationsImageBuffer(
   pollinationsUrl: string
 ): Promise<{ buffer: Buffer; mimeType: string } | null> {
@@ -1150,6 +1154,11 @@ export async function fetchPollinationsImageBuffer(
   if (cached && Date.now() - cached.createdAt < 1000 * 60 * 30) {
     return { buffer: cached.buffer, mimeType: cached.mimeType };
   }
+
+  let promptPathKey = pollinationsUrl;
+  try {
+    promptPathKey = new URL(pollinationsUrl).pathname;
+  } catch {}
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
@@ -1161,15 +1170,16 @@ export async function fetchPollinationsImageBuffer(
         headers: {
           Accept: "image/jpeg,image/png,image/webp,image/*",
           "User-Agent": "EmpireOS-CinemaStudio/1.0",
+          "Cache-Control": "no-cache",
         },
       });
       clearTimeout(timer);
 
-      // Immediately return null on rate/free-limit so browser can try from user IP or use SVG fallback without waiting
-      if (resp.status === 402 || resp.status === 429) {
+      // Immediately reject rate-limit / gateway errors without retrying
+      if (resp.status === 402 || resp.status === 429 || resp.status === 502 || resp.status === 503) {
         eventBusService.emitLog(
           "VIDEO_POLLINATIONS",
-          `Pollinations server IP limit (${resp.status}); delegating to client/fallback.`,
+          `Pollinations rate-limit/gateway status (${resp.status}); routing to backup generator.`,
           LogLevel.INFO
         );
         return null;
@@ -1178,18 +1188,22 @@ export async function fetchPollinationsImageBuffer(
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }
+
+      if (resp.headers.get("x-ratelimit-remaining") === "0") {
+        return null;
+      }
+
       const mimeType = resp.headers.get("content-type") || "image/jpeg";
       if (!mimeType.startsWith("image/") || mimeType.includes("svg")) {
         throw new Error(`Unexpected content-type: ${mimeType}`);
       }
       const arr = await resp.arrayBuffer();
       const buffer = Buffer.from(arr);
-      if (buffer.length < 3000) {
-        throw new Error(`Image too small (${buffer.length} bytes)`);
+      if (buffer.length < 10_000) {
+        throw new Error(`Image too small (${buffer.length} bytes) — likely placeholder`);
       }
 
-      // Pollinations can return HTTP 200 with a fixed-size "Free limit reached" artwork.
-      // Reject it so the caller uses the generated vector/Canvas art instead of showing it.
+      // Reject HTTP 200 quota/bee placeholder images (wrong aspect / 1:1 square for non-square target)
       try {
         const requested = new URL(pollinationsUrl);
         const expectedWidth = Number(requested.searchParams.get("width")) || 0;
@@ -1198,12 +1212,29 @@ export async function fetchPollinationsImageBuffer(
           const dims = readImageDimensions(buffer);
           eventBusService.emitLog(
             "VIDEO_POLLINATIONS",
-            `Pollinations placeholder/quota image rejected (${dims ? `${dims.width}x${dims.height}` : "unknown size"}); using generated vector art.`,
+            `Pollinations placeholder image rejected (${dims ? `${dims.width}x${dims.height}` : "unknown size"}); routing to backup.`,
             LogLevel.WARN
           );
           return null;
         }
       } catch {}
+
+      // Reject identical binary image returned for two distinct prompts (Pollinations static rate-limit bee)
+      const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
+      const prevPath = recentPollinationsHashes.get(sha256);
+      if (prevPath && prevPath !== promptPathKey) {
+        eventBusService.emitLog(
+          "VIDEO_POLLINATIONS",
+          "Pollinations returned identical binary artwork across distinct prompts; rejecting placeholder.",
+          LogLevel.WARN
+        );
+        return null;
+      }
+      if (recentPollinationsHashes.size >= MAX_HASH_HISTORY) {
+        const oldestHash = recentPollinationsHashes.keys().next().value;
+        if (oldestHash) recentPollinationsHashes.delete(oldestHash);
+      }
+      recentPollinationsHashes.set(sha256, promptPathKey);
 
       if (pollinationsImageCache.size >= MAX_POLLINATIONS_CACHE) {
         const oldestKey = pollinationsImageCache.keys().next().value;
@@ -1218,7 +1249,7 @@ export async function fetchPollinationsImageBuffer(
     } catch (err: any) {
       clearTimeout(timer);
       if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 350));
+        await new Promise((r) => setTimeout(r, 400));
       } else {
         eventBusService.emitLog(
           "VIDEO_POLLINATIONS",
@@ -1226,6 +1257,72 @@ export async function fetchPollinationsImageBuffer(
           LogLevel.WARN
         );
       }
+    }
+  }
+  return null;
+}
+
+/**
+ * First-tier backup visual generator using the server's GEMINI_API_KEY
+ * via @google/genai Interactions API (`gemini-3.1-flash-lite-image`).
+ * Returns null cleanly if key is absent, restricted, or rate-limited.
+ */
+export async function generateGeminiImageBackup(
+  prompt: string,
+  aspectRatio: "9:16" | "16:9" | "1:1" = "9:16"
+): Promise<{ dataUrl: string; model: string } | null> {
+  if (!hasValidGeminiKey()) return null;
+  const models = ["gemini-3.1-flash-lite-image"];
+  for (const model of models) {
+    if (isModelOnCooldown(model)) continue;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const interaction = await Promise.race([
+        textAi.interactions.create({
+          model,
+          input: prompt.slice(0, 750),
+          response_format: {
+            type: "image",
+            aspect_ratio: aspectRatio,
+          },
+          store: false,
+        } as any),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Gemini image timeout (${model})`)), 18000);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+
+      let imgData = (interaction as any)?.output_image?.data;
+      let imgMime = (interaction as any)?.output_image?.mime_type || "image/png";
+
+      if (!imgData && Array.isArray((interaction as any)?.steps)) {
+        for (const step of (interaction as any).steps) {
+          if (step?.type === "model_output" && Array.isArray(step?.content)) {
+            const imgBlock = step.content.find((b: any) => b?.type === "image" && b?.data);
+            if (imgBlock) {
+              imgData = imgBlock.data;
+              imgMime = imgBlock.mime_type || "image/png";
+              break;
+            }
+          }
+        }
+      }
+
+      if (typeof imgData === "string" && imgData.length > 200) {
+        return {
+          dataUrl: `data:${imgMime};base64,${imgData}`,
+          model,
+        };
+      }
+    } catch (err: any) {
+      if (timer) clearTimeout(timer);
+      recordModelCooldownIfRateLimited(model, err);
+      eventBusService.emitLog(
+        "VIDEO_GEMINI_IMAGE_BACKUP",
+        `Gemini image backup (${model}) unavailable: ${String(err?.message || err).slice(0, 140)}`,
+        LogLevel.INFO
+      );
     }
   }
   return null;

@@ -119,9 +119,9 @@ export const VIRAL_GENRES: Record<ViralGenreId, ViralGenreDefinition> = {
     accentHex: "#FFD166",
     legacyMood: "horror",
     bgmMood: "tension",
-    defaultPrompt: "An unexplained midnight light inside an abandoned Kerala tharavadu house",
-    defaultTitle: "The Midnight Light",
-    defaultTitleMl: "അർദ്ധരാത്രിയിലെ വിളക്ക്",
+    defaultPrompt: "A dramatic mystery unfolds on a rain-soaked Kochi highway at midnight",
+    defaultTitle: "Midnight Highway",
+    defaultTitleMl: "പാതിരാത്രിയിലെ ഹൈവേ",
     hashtags: [
       "#MalayalamReels",
       "#SuspenseStory",
@@ -283,66 +283,56 @@ interface FallbackStory {
 
 const FALLBACK_STORIES: Record<ViralGenreId, FallbackStory> = {
   suspense: {
-    title: "The Midnight Light",
-    titleMl: "അർദ്ധരാത്രിയിലെ വിളക്ക്",
-    hookMl: "ആ വീട്ടിൽ രാത്രി ആരുമില്ല. പക്ഷേ ഇന്നലെ അകത്ത് ഒരു വിളക്ക് കത്തി.",
-    hookEn: "Nobody lives there. But last night... a light was burning inside.",
+    title: "Midnight Highway",
+    titleMl: "പാതിരാത്രിയിലെ ഹൈവേ",
+    hookMl: "ആ പാതിരാത്രിയിൽ റോഡിൽ ആരും ഉണ്ടായിരുന്നില്ല. പക്ഷേ ഹെഡ്‌ലൈറ്റിൽ അത് തെളിഞ്ഞു.",
+    hookEn: "Nobody was on that highway at midnight. Then the headlights caught it.",
     hookVisual:
-      "old abandoned Kerala tharavadu house at midnight, single warm glowing window, thick monsoon mist, lone silhouette on the village path, cinematic photorealistic, moody teal and amber lighting",
+      "rain-soaked Kochi coastal highway at midnight, glowing amber streetlights reflecting on wet asphalt, dramatic cinematic beams cutting through monsoon mist, photorealistic 35mm cinema still",
     hookSfx: "impact",
     body: [
       {
-        title: "പഴയ തറവാട്",
-        titleEn: "The Old Ancestral House",
-        narrationMl: "നാട്ടുകാർ പറയുന്നത്, അവസാനം അവിടെ താമസിച്ചിരുന്ന ദമ്പതികൾ ഒരു രാത്രിയിൽ അപ്രത്യക്ഷരായി എന്നാണ്.",
-        narrationEn: "The villagers say the elderly couple who lived there vanished in a single night.",
+        title: "മഴ നനഞ്ഞ റോഡ്",
+        titleEn: "Wet Asphalt Silence",
+        narrationMl: "മഴ കനത്ത രാത്രിയിൽ എഞ്ചിന്റെ ശബ്ദം മാത്രം ചുറ്റിലും മുഴങ്ങി.",
+        narrationEn: "Through the heavy monsoon rain, only the low engine rumble broke the silence.",
         visualPrompt:
-          "weathered Kerala tharavadu courtyard at dusk, empty wooden rocking chair on the veranda, oil lamp flickering, single old caretaker silhouette, cinematic photorealistic, dramatic shadows",
+          "low-angle tracking shot along wet Kerala asphalt highway in rain, dramatic reflection of glowing headlights and swaying coconut palms, photorealistic 35mm anamorphic lens",
         cameraMotion: "CINEMATIC_PAN",
         sfx: "whoosh",
       },
       {
-        title: "കാണാതായ താക്കോൽ",
-        titleEn: "The Missing Key",
-        narrationMl: "വീടിന്റെ താക്കോൽ ആരുടെ കയ്യിലുമില്ല. എന്നിട്ടും എല്ലാ രാത്രിയും ജനൽ തുറന്നിരിക്കുന്നു.",
-        narrationEn: "Nobody has the key to the house. Yet every single night, a window stands open.",
+        title: "അപ്രതീക്ഷിത സിഗ്നൽ",
+        titleEn: "The Signal Ahead",
+        narrationMl: "മുന്നിലെ വളവിൽ അപരിചിതമായ ഒരു വെളിച്ചം മിന്നിമറഞ്ഞു.",
+        narrationEn: "Around the next bend, an unexpected light flashed through the mist.",
         visualPrompt:
-          "close-up of cold rusted iron lock and chains on an old carved wooden door, a single open window glowing in the background, rice fields at night, cinematic photorealistic, shallow depth of field",
+          "tight cinematic detail shot of raindrops on a vehicle windshield with glowing amber and cyan highway lights shimmering ahead, shallow depth of field, photorealistic",
         cameraMotion: "ZOOM_IN",
         sfx: "heartbeat",
       },
       {
-        title: "അർദ്ധരാത്രിയിലെ യാത്രികൻ",
-        titleEn: "The Midnight Traveller",
-        narrationMl: "ഇന്നലെ രാത്രി ഒരു യുവാവ് അതുവഴി നടന്നു. ജനാലയിലൂടെ അകത്തേക്ക് നോക്കിയപ്പോൾ...",
-        narrationEn: "Last night a young traveller walked past. When he looked through the window...",
+        title: "അവസാന നിമിഷം",
+        titleEn: "The Reveal",
+        narrationMl: "വേഗം കുറച്ച് മുന്നിലേക്ക് നോക്കിയപ്പോൾ കണ്ട കാഴ്ച എല്ലാവരെയും ഞെട്ടിച്ചു.",
+        narrationEn: "Slowing down through the storm, the scene ahead left everyone stunned.",
         visualPrompt:
-          "young Indian man in a rain-soaked jacket peering through an old wooden window at night, warm light illuminating his shocked face, Kerala village in monsoon mist, cinematic photorealistic, 85mm portrait lens",
+          "dramatic wide cinematic hero reveal through pouring Kerala rain and volumetric fog, glowing mist headlights, crisp film contrast, photorealistic 8K still",
         cameraMotion: "WARP",
         sfx: "riser",
       },
-      {
-        title: "അവസാനത്തെ വിളക്ക്",
-        titleEn: "The Last Light",
-        narrationMl: "അകത്ത് ഒരു പഴയ കസേര ചലിച്ചു. പിന്നെ വിളക്ക് തനിയെ കെട്ടു.",
-        narrationEn: "Inside, an old chair rocked by itself. Then the lamp went out on its own.",
-        visualPrompt:
-          "empty wooden rocking chair moving in a dark ancestral room lit by one oil lamp, long distorted shadow on the wall, dust particles in the light, cinematic photorealistic, suspense",
-        cameraMotion: "PAN_LEFT",
-        sfx: "impact",
-      },
     ],
-    loopMl: "ഇന്ന് രാത്രി... അതേ ജനലിൽ വീണ്ടും ഒരു വിളക്ക് കത്തുന്നു.",
-    loopEn: "Tonight... a light is burning in that same window again.",
-    loopNote: "The final line loops back to the opening image, so replays feel intentional.",
+    loopMl: "വീണ്ടും അതേ മഴ. അതേ പാതിരാത്രിയിലെ ഹൈവേ.",
+    loopEn: "The same storm. The same midnight highway.",
+    loopNote: "Ends on a visual callback to the opening rain-soaked highway.",
     captionMl:
-      "രാത്രി പന്ത്രണ്ടിന് ശേഷം ആ വീട്ടിൽ എന്താണ് സംഭവിക്കുന്നത്? 👀\n\nഅവസാനം വരെ കാണൂ… നിങ്ങൾ അവിടെ എത്തിയിരുന്നെങ്കിൽ എന്ത് ചെയ്യുമായിരുന്നു? കമന്റിൽ പറയൂ 👇",
+      "ആ പാതിരാത്രിയിലെ കാഴ്ച നിങ്ങൾ കണ്ടോ? 🌧️\n\nഅവസാനം വരെ കാണൂ — കമന്റിൽ നിങ്ങളുടെ അഭിപ്രായം പറയൂ 👇",
     captionEn:
-      "What would you do if you saw that light at midnight? 👀\n\nWatch till the very end... would you have opened that door? Comment below 👇",
+      "Would you have slowed down on that highway at midnight? 🌧️\n\nWatch till the end and drop your thoughts below 👇",
     retentionTips: [
-      "Open with the burning window in the first frame — no logo, no intro.",
-      "Withhold the explanation until the last scene and end on the same window for a seamless loop.",
-      "Pin a question comment that asks viewers what they would have done.",
+      "Open immediately with the rain-soaked headlight frame — zero intro.",
+      "Build visual intensity across all 4 frames with synced thunder & bass SFX.",
+      "Close on a clean callback frame for seamless Instagram replay.",
     ],
   },
   motivation: {
@@ -838,6 +828,65 @@ function fitSceneDurations(scenes: ViralSceneDraft[], targetDurationSec: number)
   });
 }
 
+function buildDynamicStoryFromTopic(
+  rawTopic: string,
+  genre: ViralGenreDefinition
+): FallbackStory {
+  const cleanTopic = cleanText(rawTopic, 140) || genre.defaultPrompt;
+  const shortTitle = cleanTopic.split(/[.,!?]/)[0].slice(0, 42).trim() || genre.defaultTitle;
+  const isAscii = /^[\x20-\x7E]+$/.test(cleanTopic);
+  const visualCore = isAscii ? cleanTopic : `${genre.label} scene inspired by Kerala cinema`;
+  return {
+    title: shortTitle,
+    titleMl: isAscii ? shortTitle : cleanTopic.slice(0, 32),
+    hookMl: isAscii
+      ? `${shortTitle} — നിങ്ങൾ ഇതുവരെ കാണാത്ത കാഴ്ച!`
+      : `${cleanTopic.slice(0, 60)} — തുടക്കം തന്നെ ഗംഭീരം!`,
+    hookEn: `${shortTitle} — a cinematic moment you haven't seen before.`,
+    hookVisual: `${visualCore}, dramatic wide establishing shot, natural Kerala lighting, crisp photorealistic 35mm cinema still, vibrant color contrast, shallow depth of field`,
+    hookSfx: "impact",
+    body: [
+      {
+        title: "നിർമ്മിതി",
+        titleEn: "Close-Up Detail",
+        narrationMl: "ഓരോ ചെറിയ വിശദാംശവും ഇതിൽ ജീവൻ തുടിക്കുന്നു.",
+        narrationEn: "Every physical detail comes alive with razor-sharp realism.",
+        visualPrompt: `extreme close-up hero detail shot of ${visualCore}, crisp surface textures, dramatic natural rim light, volumetric atmosphere, photorealistic cinema frame`,
+        cameraMotion: "ZOOM_IN",
+        sfx: "whoosh",
+      },
+      {
+        title: "ചലനം",
+        titleEn: "Motion & Atmosphere",
+        narrationMl: "വെളിച്ചവും നിഴലും മഴയും ചേരുമ്പോൾ ദൃശ്യം കൂടുതൽ മനോഹരമാകുന്നു.",
+        narrationEn: "Light, motion, and atmosphere collide in one unforgettable frame.",
+        visualPrompt: `dynamic low-angle tracking shot of ${visualCore}, rich atmospheric depth, glistening reflections, cinematic natural lighting, photorealistic 8K film still`,
+        cameraMotion: "CINEMATIC_PAN",
+        sfx: "thunder",
+      },
+      {
+        title: "അവസാന രംഗം",
+        titleEn: "Grand Finale",
+        narrationMl: "ഇതാണ് യഥാർത്ഥ സിനിമയുടെ ആവേശം!",
+        narrationEn: "Pure cinematic impact from the very first second to the last.",
+        visualPrompt: `epic wide finale reveal of ${visualCore}, golden-teal dramatic cinema lighting, crisp focus, high contrast natural film look, photorealistic masterpiece`,
+        cameraMotion: "ORBITAL",
+        sfx: "impact",
+      },
+    ],
+    loopMl: "വീണ്ടും കാണാൻ തോന്നുന്ന ഈ ദൃശ്യം ഇഷ്ടമായോ?",
+    loopEn: "Replay it once more — notice every detail.",
+    loopNote: "Loops smoothly back to the opening establishing shot of the user's prompt.",
+    captionMl: `${shortTitle} 🔥\n\nഈ വീഡിയോ എങ്ങനെയുണ്ട്? കമന്റിൽ പറയൂ 👇`,
+    captionEn: `${shortTitle} 🔥\n\nWhat should we create next? Drop your prompt below 👇`,
+    retentionTips: [
+      "Open immediately with the highest-impact wide frame.",
+      "Sync crisp SFX hits to each of the 4 scene transitions.",
+      "Keep subtitles centered in the lower safe zone with high contrast.",
+    ],
+  };
+}
+
 function buildFallbackPlan(params: {
   genre: ViralGenreDefinition;
   language: ViralLanguage;
@@ -848,7 +897,13 @@ function buildFallbackPlan(params: {
   fallbackReason?: string;
 }): ViralStoryPlan {
   const { genre, language, topic, titleOverride, targetDurationSec, aspectRatio } = params;
-  const story = FALLBACK_STORIES[genre.id];
+  const trimmedTopic = cleanText(topic, 220);
+  const hasCustomTopic =
+    Boolean(trimmedTopic) &&
+    trimmedTopic.toLowerCase() !== genre.defaultPrompt.toLowerCase();
+  const story = hasCustomTopic
+    ? buildDynamicStoryFromTopic(trimmedTopic, genre)
+    : FALLBACK_STORIES[genre.id];
   const { hookScene, bodyScenes } = buildFallbackScenes(genre, story, topic, aspectRatio, language);
   const scenes = [hookScene, ...bodyScenes];
   fitSceneDurations(scenes, targetDurationSec);

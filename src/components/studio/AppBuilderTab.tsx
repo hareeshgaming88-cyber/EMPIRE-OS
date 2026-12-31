@@ -377,7 +377,7 @@ export const AppBuilderTab: React.FC = () => {
               <button
                 key={v}
                 onClick={() => setView(v)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium capitalize transition-all cursor-pointer ${
+                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-lg text-xs font-medium capitalize transition-all cursor-pointer touch-manipulation ${
                   view === v ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-white"
                 }`}
               >
@@ -570,7 +570,7 @@ export const AppBuilderTab: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleDeleteFile(fileName)}
-                              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 transition-opacity cursor-pointer"
+                              className="opacity-75 sm:opacity-0 sm:group-hover:opacity-100 p-1 sm:p-0.5 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 transition-opacity cursor-pointer touch-manipulation"
                               title={`Delete ${fileName}`}
                             >
                               <Trash2 className="w-3 h-3" />
@@ -638,7 +638,7 @@ export const AppBuilderTab: React.FC = () => {
                     srcDoc={previewDoc}
                     title="App Preview Sandbox"
                     className="w-full h-[440px] border-0 bg-white"
-                    sandbox="allow-scripts allow-modals allow-same-origin"
+                    sandbox="allow-scripts allow-modals"
                   />
                 </div>
               </div>

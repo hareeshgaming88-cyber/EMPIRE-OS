@@ -38,6 +38,10 @@ import { PowerState } from "../power/system_power_monitor";
 import { EmpireTabKey } from "../App";
 import { ChatMessage } from "./NormalAppChat";
 import { jarvisNeuralVoice } from "../services/jarvisNeuralVoice";
+import {
+  detectAutonomousPipelineIntent,
+  triggerGlobalJarvisPipeline,
+} from "../services/jarvisOrchestrator";
 
 interface EmpireOsMainUIProps {
   onNavigateToModule?: (tab: EmpireTabKey) => void;
@@ -387,6 +391,14 @@ export const EmpireOsMainUI: React.FC<EmpireOsMainUIProps> = ({
   const handleDispatch = async (overrideText?: string, mode: "text" | "voice" = "text") => {
     const textToSend = (overrideText !== undefined ? overrideText : inputVal).trim();
     if (!textToSend || visualState === "thinking") return;
+
+    const autoIntent = detectAutonomousPipelineIntent(textToSend);
+    if (autoIntent) {
+      if (overrideText === undefined) setInputVal("");
+      triggerGlobalJarvisPipeline(textToSend);
+      onNavigateToModule?.("jarvis");
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,

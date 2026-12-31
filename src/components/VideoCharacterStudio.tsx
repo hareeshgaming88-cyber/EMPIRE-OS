@@ -29,6 +29,21 @@ import {
   Zap,
 } from "lucide-react";
 import { clearPendingActions, subscribeTabActions } from "../state/appActionBus";
+import {
+  ACTION_STYLE_PRESETS,
+  ActionCameraTransform,
+  ActionColorGrade,
+  ActionReelMeta,
+  ActionStyleId,
+  computeActionCameraTransform,
+  drawCinematicActionVfx,
+} from "./video/cinematicActionConfig";
+import {
+  injectCinematicRealismLocal,
+  loadSavedVisualDna,
+  VisualDNA,
+} from "./video/cinematicDirectorConfig";
+import { CinematicDirectorPanel } from "./video/CinematicDirectorPanel";
 
 type ReelMood = "horror" | "comedy" | "emotional";
 type ViralGenreId = "suspense" | "motivation" | "horror" | "tech" | "history";
@@ -86,6 +101,7 @@ interface StoryScene {
   speechSegments?: string[];
   motionGraphics?: MotionGraphicsSpec;
   sfx?: string;
+  actionEffect?: string;
   isHook?: boolean;
 }
 
@@ -123,6 +139,8 @@ interface StoryReelData {
   genre?: ViralGenreId;
   language?: ReelLanguage;
   viralMeta?: ViralMeta;
+  actionConfig?: ActionReelMeta;
+  directorDna?: VisualDNA;
 }
 
 const VIRAL_GENRE_CONFIG: Record<
@@ -144,7 +162,7 @@ const VIRAL_GENRE_CONFIG: Record<
     color: "text-amber-300",
     accentHex: "#FFD166",
     mood: "horror",
-    defaultPrompt: "An unexplained midnight light inside an abandoned Kerala tharavadu house",
+    defaultPrompt: "A dramatic mystery unfolds on a rain-soaked Kochi highway at midnight",
   },
   motivation: {
     label: "Life Lessons / Motivation",
@@ -226,142 +244,40 @@ function accentForReel(reel: StoryReelData | null): string {
   return MOOD_CONFIG[reel?.mood || "emotional"].accentHex;
 }
 
-function splitViralSubtitleChunks(text: string, maxWords: number, maxChars: number): string[] {
+/** Wraps text into at most `maxLines` lines inside `maxWidth`. */
+function wrapCleanSubtitleLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
   const clean = (text || "").replace(/\s+/g, " ").trim();
   if (!clean) return [];
   const words = clean.split(" ").filter(Boolean);
-  const chunks: string[] = [];
-  let current: string[] = [];
-  const flush = () => {
-    if (current.length) {
-      chunks.push(current.join(" "));
-      current = [];
-    }
-  };
+  const lines: string[] = [];
+  let current = "";
   for (const word of words) {
-    const test = current.length ? `${current.join(" ")} ${word}` : word;
-    if (current.length >= maxWords || (current.length > 0 && Array.from(test).length > maxChars)) {
-      flush();
+    const test = current ? `${current} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && current) {
+      lines.push(current);
+      current = word;
+      if (lines.length === maxLines - 1) break;
+    } else {
+      current = test;
     }
-    current.push(word);
   }
-  flush();
-  return chunks;
+  const usedCount = lines.join(" ").split(" ").filter(Boolean).length;
+  const tail = words.slice(usedCount).join(" ");
+  if (tail) lines.push(tail);
+  else if (current) lines.push(current);
+  return lines.slice(0, maxLines);
 }
 
-/** Draws one Instagram-style bold pop-up subtitle line with active-word highlight + drop shadow. */
-function drawViralPopLine(
-  ctx: CanvasRenderingContext2D,
-  params: {
-    text: string;
-    x: number;
-    y: number;
-    maxWidth: number;
-    fontSize: number;
-    fontFamily: string;
-    accentHex: string;
-    progress: number;
-    isPlaying: boolean;
-    portrait: boolean;
-    secondary: boolean;
-  }
-): void {
-  const { text, x, y, maxWidth, fontSize, fontFamily, accentHex, progress, isPlaying, portrait, secondary } = params;
-  const clean = (text || "").replace(/\s+/g, " ").trim();
-  if (!clean) return;
-  const maxWords = secondary ? 5 : 4;
-  const maxChars = secondary ? (portrait ? 38 : 54) : portrait ? 24 : 34;
-  const chunks = splitViralSubtitleChunks(clean, maxWords, maxChars);
-  if (chunks.length === 0) return;
-
-  const p = isPlaying ? Math.max(0, Math.min(0.999, progress)) : 0.42;
-  const chunkFloat = p * chunks.length;
-  const chunkIdx = Math.min(chunks.length - 1, Math.max(0, Math.floor(chunkFloat)));
-  const local = Math.max(0, chunkFloat - chunkIdx);
-  const chunk = chunks[chunkIdx];
-  const words = chunk.split(" ").filter(Boolean);
-
-  let popScale = 1;
-  if (isPlaying && local < 0.24) {
-    const t = local / 0.24;
-    popScale = t < 0.6 ? 0.86 + (1.06 - 0.86) * (t / 0.6) : 1.06 - 0.06 * ((t - 0.6) / 0.4);
-  }
-  const activeWordIdx = isPlaying ? Math.min(words.length - 1, Math.floor(local * words.length)) : 0;
-
-  ctx.save();
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = `900 ${fontSize}px ${fontFamily}`;
-  ctx.lineJoin = "round";
-  ctx.miterLimit = 2;
-  const gap = fontSize * 0.24;
-  const wordWidths = words.map((w) => ctx.measureText(w).width);
-
-  type LineItem = { word: string; idx: number; width: number };
-  const lines: LineItem[][] = [];
-  let currentLine: LineItem[] = [];
-  let currentWidth = 0;
-  words.forEach((word, idx) => {
-    const w = wordWidths[idx];
-    const add = currentLine.length ? gap + w : w;
-    if (currentLine.length > 0 && currentWidth + add > maxWidth) {
-      lines.push(currentLine);
-      currentLine = [];
-      currentWidth = 0;
-    }
-    currentLine.push({ word, idx, width: w });
-    currentWidth += currentLine.length === 1 ? w : gap + w;
-  });
-  if (currentLine.length) lines.push(currentLine);
-
-  const lineHeight = fontSize * 1.14;
-  const totalH = lines.length * lineHeight;
-  const centerY = y - (lines.length > 1 ? (lines.length - 1) * lineHeight * 0.25 : 0);
-  ctx.translate(x, centerY);
-  ctx.scale(popScale, popScale);
-  ctx.translate(-x, -centerY);
-
-  lines.forEach((line, lineIdx) => {
-    const lineWidth = line.reduce((sum, item, i) => sum + item.width + (i ? gap : 0), 0);
-    let cursorX = x - lineWidth / 2;
-    const lineY = centerY - totalH / 2 + lineHeight * (lineIdx + 0.5);
-    line.forEach((item) => {
-      const isActive = item.idx === activeWordIdx;
-      const wordCenterX = cursorX + item.width / 2;
-      ctx.save();
-      ctx.translate(wordCenterX, lineY);
-      if (isActive) ctx.scale(1.12, 1.12);
-      ctx.font = `900 ${fontSize}px ${fontFamily}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const strokeW = Math.max(3, fontSize * (secondary ? 0.13 : 0.17));
-
-      // Drop shadow + thick dark outline for readability on any 4K footage.
-      ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.92)";
-      ctx.shadowBlur = fontSize * 0.16;
-      ctx.shadowOffsetX = fontSize * 0.035;
-      ctx.shadowOffsetY = fontSize * 0.11;
-      ctx.lineJoin = "round";
-      ctx.lineWidth = strokeW;
-      ctx.strokeStyle = "rgba(2, 6, 23, 0.96)";
-      ctx.strokeText(item.word, 0, 0);
-      ctx.restore();
-
-      ctx.lineJoin = "round";
-      ctx.lineWidth = strokeW;
-      ctx.strokeStyle = "rgba(2, 6, 23, 0.96)";
-      ctx.strokeText(item.word, 0, 0);
-      ctx.fillStyle = isActive ? accentHex : secondary ? "rgba(255,255,255,0.94)" : "#ffffff";
-      ctx.fillText(item.word, 0, 0);
-      ctx.restore();
-      cursorX += item.width + gap;
-    });
-  });
-  ctx.restore();
-}
-
-/** Computes and draws the active Instagram-style pop-up subtitle block for a scene. */
+/**
+ * Draws ONE clean, high-contrast rounded subtitle pill at the bottom-center safe zone
+ * (clear of mobile controls): Malayalam text on top, clean English translation below.
+ * Zero overlapping word-pop shadows or duplicate faded text.
+ */
 function drawViralPopSubtitles(
   ctx: CanvasRenderingContext2D,
   params: {
@@ -381,42 +297,79 @@ function drawViralPopSubtitles(
 
   const portrait = h > w;
   const base = Math.min(w, h);
-  const fontSize = Math.max(22, Math.round(base * 0.064));
-  const secondarySize = Math.max(15, Math.round(fontSize * 0.62));
+  const primarySize = Math.max(18, Math.round(base * (portrait ? 0.041 : 0.036)));
+  const secondarySize = Math.max(13, Math.round(primarySize * 0.68));
   const accentHex = accentForReel(reel);
-  const primaryY = h * (portrait ? 0.675 : 0.79);
   const primaryFont = language === "english" ? FONT_EN : FONT_ML;
+  const maxTextW = w * (portrait ? 0.80 : 0.72);
+  const lineGap = Math.round(primarySize * 0.32);
 
-  if (primaryText) {
-    drawViralPopLine(ctx, {
-      text: primaryText,
-      x: w / 2,
-      y: primaryY,
-      maxWidth: w * (portrait ? 0.86 : 0.82),
-      fontSize,
-      fontFamily: primaryFont,
-      accentHex,
-      progress: sceneProgress,
-      isPlaying,
-      portrait,
-      secondary: false,
+  // Gentle fade-in/out synced strictly to the active scene
+  const fadeAlpha = isPlaying
+    ? sceneProgress < 0.08
+      ? Math.max(0.2, sceneProgress / 0.08)
+      : sceneProgress > 0.94
+      ? Math.max(0.2, (1 - sceneProgress) / 0.06)
+      : 1
+    : 1;
+
+  ctx.save();
+  ctx.globalAlpha = fadeAlpha;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  ctx.font = `700 ${primarySize}px ${primaryFont}`;
+  const primaryLines = primaryText ? wrapCleanSubtitleLines(ctx, primaryText, maxTextW, 2) : [];
+  const primaryLineH = primarySize * 1.28;
+  const maxPrimaryW = primaryLines.reduce((m, l) => Math.max(m, ctx.measureText(l).width), 0);
+
+  const showSecondary = Boolean(secondaryText && secondaryText !== primaryText);
+  ctx.font = `500 ${secondarySize}px ${FONT_EN}`;
+  const secondaryLines = showSecondary
+    ? wrapCleanSubtitleLines(ctx, secondaryText, maxTextW, 2)
+    : [];
+  const secondaryLineH = secondarySize * 1.3;
+  const maxSecondaryW = secondaryLines.reduce((m, l) => Math.max(m, ctx.measureText(l).width), 0);
+
+  const padX = Math.round(primarySize * 0.9);
+  const padY = Math.round(primarySize * 0.56);
+  const innerH =
+    primaryLines.length * primaryLineH +
+    secondaryLines.length * secondaryLineH +
+    (primaryLines.length > 0 && secondaryLines.length > 0 ? lineGap : 0);
+  const pillW = Math.min(w - 32, Math.max(maxPrimaryW, maxSecondaryW) + padX * 2);
+  const pillH = innerH + padY * 2;
+  const bottomSafe = h * (portrait ? 0.13 : 0.09);
+  const pillX = w / 2 - pillW / 2;
+  const pillY = h - bottomSafe - pillH;
+
+  ctx.fillStyle = "rgba(7, 13, 25, 0.80)";
+  ctx.strokeStyle = `${accentHex}70`;
+  ctx.lineWidth = Math.max(1.25, base * 0.0022);
+  ctx.beginPath();
+  ctx.roundRect(pillX, pillY, pillW, pillH, Math.round(primarySize * 0.58));
+  ctx.fill();
+  ctx.stroke();
+
+  let cursorY = pillY + padY;
+  if (primaryLines.length > 0) {
+    ctx.font = `700 ${primarySize}px ${primaryFont}`;
+    ctx.fillStyle = "#ffffff";
+    primaryLines.forEach((line) => {
+      ctx.fillText(line, w / 2, cursorY + primaryLineH / 2, pillW - padX * 1.3);
+      cursorY += primaryLineH;
     });
   }
-  if (secondaryText) {
-    drawViralPopLine(ctx, {
-      text: secondaryText,
-      x: w / 2,
-      y: primaryText ? primaryY + fontSize * 1.12 : primaryY,
-      maxWidth: w * (portrait ? 0.88 : 0.84),
-      fontSize: secondarySize,
-      fontFamily: FONT_EN,
-      accentHex,
-      progress: sceneProgress,
-      isPlaying,
-      portrait,
-      secondary: true,
+  if (secondaryLines.length > 0) {
+    if (primaryLines.length > 0) cursorY += lineGap;
+    ctx.font = `500 ${secondarySize}px ${FONT_EN}`;
+    ctx.fillStyle = "#e2e8f0";
+    secondaryLines.forEach((line) => {
+      ctx.fillText(line, w / 2, cursorY + secondaryLineH / 2, pillW - padX * 1.3);
+      cursorY += secondaryLineH;
     });
   }
+  ctx.restore();
 }
 
 const MOOD_CONFIG: Record<
@@ -530,7 +483,8 @@ function drawCinemaKenBurnsImage(
   canvasH: number,
   progress: number,
   motion: CameraMotion,
-  alpha: number
+  alpha: number,
+  actionTransform?: ActionCameraTransform
 ) {
   if (!img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return;
 
@@ -539,7 +493,9 @@ function drawCinemaKenBurnsImage(
   ctx.imageSmoothingQuality = "high";
   // Subtle contrast & crispness boost when upscaling HD stills cleanly to 4K
   const is4kOutput = Math.max(canvasW, canvasH) >= 3840;
-  ctx.filter = is4kOutput
+  ctx.filter = actionTransform
+    ? "contrast(1.14) saturate(1.12) brightness(0.98)"
+    : is4kOutput
     ? "contrast(1.08) saturate(1.09) brightness(1.01)"
     : "contrast(1.05) saturate(1.06)";
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -548,24 +504,29 @@ function drawCinemaKenBurnsImage(
   // Smooth ease-in-out curve for organic cinema camera glide
   const ease = p * p * (3 - 2 * p);
 
-  let zoom = 1.04 + ease * 0.09;
-  let panX = 0;
-  let panY = 0;
+  let zoom = 1.04 + ease * 0.09 + (actionTransform?.zoomBoost ?? 0);
+  let panX = actionTransform?.shakeX ?? 0;
+  let panY = actionTransform?.shakeY ?? 0;
 
   if (motion === "ZOOM_IN" || motion === "WARP") {
-    zoom = 1.03 + ease * 0.13;
-    panY = -ease * canvasH * 0.015;
+    zoom = 1.03 + ease * 0.13 + (actionTransform?.zoomBoost ?? 0);
+    panY += -ease * canvasH * 0.015;
   } else if (motion === "CINEMATIC_PAN") {
-    zoom = 1.12;
-    panX = (ease - 0.5) * -canvasW * 0.045;
-    panY = (ease - 0.5) * -canvasH * 0.018;
+    zoom = 1.12 + (actionTransform?.zoomBoost ?? 0);
+    panX += (ease - 0.5) * -canvasW * 0.045;
+    panY += (ease - 0.5) * -canvasH * 0.018;
   } else if (motion === "PAN_LEFT") {
-    zoom = 1.12;
-    panX = (0.5 - ease) * canvasW * 0.05;
+    zoom = 1.12 + (actionTransform?.zoomBoost ?? 0);
+    panX += (0.5 - ease) * canvasW * 0.05;
   } else if (motion === "ORBITAL" || motion === "RADAR") {
-    zoom = 1.08 + Math.sin(ease * Math.PI) * 0.06;
-    panX = Math.sin(ease * Math.PI * 1.4) * canvasW * 0.02;
-    panY = Math.cos(ease * Math.PI) * canvasH * 0.015;
+    zoom = 1.08 + Math.sin(ease * Math.PI) * 0.06 + (actionTransform?.zoomBoost ?? 0);
+    panX += Math.sin(ease * Math.PI * 1.4) * canvasW * 0.02;
+    panY += Math.cos(ease * Math.PI) * canvasH * 0.015;
+  }
+
+  // Ensure enough overscan when camera shakes or tilts
+  if (actionTransform && Math.abs(actionTransform.shakeX) + Math.abs(actionTransform.shakeY) > 0.5) {
+    zoom += 0.05;
   }
 
   // Compute cover dimensions
@@ -583,10 +544,16 @@ function drawCinemaKenBurnsImage(
 
   const drawW = baseW * zoom;
   const drawH = baseH * zoom;
-  const dx = (canvasW - drawW) / 2 + panX;
-  const dy = (canvasH - drawH) / 2 + panY;
 
-  ctx.drawImage(img, dx, dy, drawW, drawH);
+  if (actionTransform && Math.abs(actionTransform.rotationRad) > 0.0005) {
+    ctx.translate(canvasW / 2 + panX, canvasH / 2 + panY);
+    ctx.rotate(actionTransform.rotationRad);
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  } else {
+    const dx = (canvasW - drawW) / 2 + panX;
+    const dy = (canvasH - drawH) / 2 + panY;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+  }
   ctx.restore();
 }
 
@@ -655,7 +622,7 @@ function drawCinemaAtmosphere(
     Math.max(w, h) * 0.78
   );
   vig.addColorStop(0, "rgba(0, 0, 0, 0)");
-  vig.addColorStop(1, "rgba(2, 6, 23, 0.52)");
+  vig.addColorStop(1, "rgba(2, 6, 23, 0.22)");
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, w, h);
 
@@ -1021,6 +988,18 @@ function renderCinemaFrame(params: {
     }
   }
 
+  const actionCfg = reel.actionConfig;
+  const actionTransform = actionCfg
+    ? computeActionCameraTransform({
+        progress: sceneProgress,
+        tSec: nowMs / 1000,
+        w,
+        h,
+        config: actionCfg,
+        effect: currentScene.actionEffect,
+      })
+    : undefined;
+
   if (currentScene.motionGraphics) {
     drawMotionGraphicsFrame(ctx, currentScene.motionGraphics, w, h, sceneProgress, nowMs, fadeAlpha);
   } else {
@@ -1033,7 +1012,8 @@ function renderCinemaFrame(params: {
         h,
         sceneProgress,
         currentScene.cameraMotion || "ZOOM_IN",
-        fadeAlpha
+        fadeAlpha,
+        actionTransform
       );
     } else {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
@@ -1051,12 +1031,23 @@ function renderCinemaFrame(params: {
   // Light leaks, bokeh & vignette
   drawCinemaAtmosphere(ctx, reel.mood, w, h, nowMs / 1000);
 
-  // Lower Broadcast Scrim
-  const scrimTop = h * 0.62;
+  // Blockbuster Movie Director VFX (Color grade LUT, rain streaks, embers, lens flare, impact flash, letterbox)
+  if (actionCfg) {
+    drawCinematicActionVfx(ctx, {
+      w,
+      h,
+      tSec: nowMs / 1000,
+      progress: sceneProgress,
+      config: actionCfg,
+      impactFlash: actionTransform?.impactFlash ?? 0,
+    });
+  }
+
+  // Subtle feathered bottom gradient (keeps photorealistic imagery crisp and vibrant)
+  const scrimTop = h * 0.74;
   const scrim = ctx.createLinearGradient(0, scrimTop, 0, h);
   scrim.addColorStop(0, "rgba(2, 6, 23, 0)");
-  scrim.addColorStop(0.45, "rgba(2, 6, 23, 0.58)");
-  scrim.addColorStop(1, "rgba(2, 6, 23, 0.92)");
+  scrim.addColorStop(1, "rgba(2, 6, 23, 0.34)");
   ctx.fillStyle = scrim;
   ctx.fillRect(0, scrimTop, w, h - scrimTop);
 
@@ -1098,12 +1089,33 @@ export const VideoCharacterStudio: React.FC = () => {
   const [aspectFormat, setAspectFormat] = useState<AspectFormat>("9:16");
   const [exportResolution, setExportResolution] = useState<ExportResolution>("4k");
   const [visualMode, setVisualMode] = useState<StudioVisualMode>("photorealistic");
+  const [studioMode, setStudioMode] = useState<"storytelling" | "action_director">("storytelling");
+  const [actionStyleId, setActionStyleId] = useState<ActionStyleId>("mass_rain_fire");
+  const [characterAnchor, setCharacterAnchor] = useState<string>(
+    ACTION_STYLE_PRESETS.mass_rain_fire.defaultAnchor
+  );
+  const [actionGrade, setActionGrade] = useState<ActionColorGrade>("teal_orange");
+  const [actionRain, setActionRain] = useState<boolean>(true);
+  const [actionEmbers, setActionEmbers] = useState<boolean>(true);
+  const [actionFlare, setActionFlare] = useState<boolean>(true);
+  const [actionSpeedRamp, setActionSpeedRamp] = useState<boolean>(true);
+  const [actionLetterbox, setActionLetterbox] = useState<boolean>(true);
+  const [visualDna, setVisualDna] = useState<VisualDNA>(() => loadSavedVisualDna());
   const [customPrompt, setCustomPrompt] = useState("");
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [genStage, setGenStage] = useState<string>("");
   const [visualProgress, setVisualProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [reelData, setReelData] = useState<StoryReelData | null>(null);
+  const [importedCgiClip, setImportedCgiClip] = useState<{
+    url: string;
+    mimeType: string;
+    title: string;
+    aspectRatio: AspectFormat;
+    durationSec: number;
+    prompt: string;
+    ownedUrl: boolean;
+  } | null>(null);
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentSceneIdx, setCurrentSceneIdx] = useState<number>(0);
@@ -1400,22 +1412,110 @@ export const VideoCharacterStudio: React.FC = () => {
         else out.connect(ctx.destination);
         if (recordDestRef.current) out.connect(recordDestRef.current);
 
-        if (key === "whoosh" || key === "thunder" || key === "glitch") {
-          const dur = key === "thunder" ? 1.1 : key === "glitch" ? 0.24 : 0.55;
+        if (key === "bass_drop") {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(118, now);
+          osc.frequency.exponentialRampToValueAtTime(28, now + 0.95);
+          const lp = ctx.createBiquadFilter();
+          lp.type = "lowpass";
+          lp.frequency.setValueAtTime(340, now);
+          lp.frequency.exponentialRampToValueAtTime(75, now + 0.95);
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.exponentialRampToValueAtTime(0.24, now + 0.03);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+          osc.connect(lp);
+          lp.connect(g);
+          g.connect(out);
+          osc.start(now);
+          osc.stop(now + 1.1);
+          return;
+        }
+
+        if (key === "sword_impact") {
+          // Metallic blade slash + ring
+          const ring = ctx.createOscillator();
+          const ringG = ctx.createGain();
+          ring.type = "triangle";
+          ring.frequency.setValueAtTime(1920, now);
+          ring.frequency.exponentialRampToValueAtTime(640, now + 0.35);
+          ringG.gain.setValueAtTime(0.0001, now);
+          ringG.gain.exponentialRampToValueAtTime(0.11, now + 0.006);
+          ringG.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+          ring.connect(ringG);
+          ringG.connect(out);
+          ring.start(now);
+          ring.stop(now + 0.42);
+        }
+
+        if (key === "punch_impact") {
+          const thud = ctx.createOscillator();
+          const thudG = ctx.createGain();
+          thud.type = "sine";
+          thud.frequency.setValueAtTime(140, now);
+          thud.frequency.exponentialRampToValueAtTime(36, now + 0.24);
+          thudG.gain.setValueAtTime(0.0001, now);
+          thudG.gain.exponentialRampToValueAtTime(0.26, now + 0.008);
+          thudG.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+          thud.connect(thudG);
+          thudG.connect(out);
+          thud.start(now);
+          thud.stop(now + 0.3);
+        }
+
+        if (key === "whoosh" || key === "thunder" || key === "glitch" || key === "fire_whoosh" || key === "sword_impact" || key === "punch_impact") {
+          const dur =
+            key === "thunder"
+              ? 1.35
+              : key === "fire_whoosh"
+              ? 0.9
+              : key === "punch_impact"
+              ? 0.16
+              : key === "sword_impact"
+              ? 0.28
+              : key === "glitch"
+              ? 0.24
+              : 0.55;
           const buffer = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate * dur)), ctx.sampleRate);
           const data = buffer.getChannelData(0);
           for (let i = 0; i < data.length; i++) {
-            data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.4);
+            data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.3);
           }
           const src = ctx.createBufferSource();
           src.buffer = buffer;
           const filter = ctx.createBiquadFilter();
-          filter.type = key === "thunder" ? "lowpass" : key === "glitch" ? "highpass" : "bandpass";
-          filter.frequency.value = key === "thunder" ? 260 : key === "glitch" ? 1600 : 900;
+          filter.type =
+            key === "thunder"
+              ? "lowpass"
+              : key === "glitch" || key === "sword_impact"
+              ? "highpass"
+              : "bandpass";
+          filter.frequency.value =
+            key === "thunder"
+              ? 240
+              : key === "fire_whoosh"
+              ? 480
+              : key === "sword_impact"
+              ? 2400
+              : key === "glitch"
+              ? 1600
+              : 900;
           const g = ctx.createGain();
-          const vol = key === "thunder" ? 0.15 : key === "glitch" ? 0.055 : 0.085;
+          const vol =
+            key === "thunder"
+              ? 0.2
+              : key === "fire_whoosh"
+              ? 0.14
+              : key === "punch_impact"
+              ? 0.12
+              : key === "sword_impact"
+              ? 0.12
+              : key === "glitch"
+              ? 0.055
+              : 0.085;
           g.gain.setValueAtTime(0.0001, now);
-          g.gain.exponentialRampToValueAtTime(vol, now + 0.035);
+          g.gain.exponentialRampToValueAtTime(vol, now + 0.03);
           g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
           src.connect(filter);
           filter.connect(g);
@@ -2144,18 +2244,43 @@ export const VideoCharacterStudio: React.FC = () => {
       const runController = new AbortController();
       activeAbortControllerRef.current = runController;
 
+      const isActionMode = studioMode === "action_director" && !overrideOptions?.planData;
+      const actionPreset = ACTION_STYLE_PRESETS[actionStyleId];
+
       setIsGenerating(true);
       setGenStage(
-        `Step 1/4: aiProviderManager crafting 3-second ${genreConf.label} hook, story, captions & hashtags...`
+        isActionMode
+          ? `Step 1/4: Action Director crafting 5-scene ${actionPreset.label} storyboard & SFX cues...`
+          : `Step 1/4: aiProviderManager crafting 3-second ${genreConf.label} hook, story, captions & hashtags...`
       );
 
       try {
-        const promptText = activePrompt.trim() || genreConf.defaultPrompt;
+        const promptText =
+          activePrompt.trim() ||
+          (isActionMode ? actionPreset.defaultPrompt : genreConf.defaultPrompt);
 
         let data: any;
         if (overrideOptions?.planData && Array.isArray(overrideOptions.planData.scenes) && overrideOptions.planData.scenes.length > 0) {
           // Product reel script arrives pre-built from the Meesho Studio pipeline.
           data = { ...overrideOptions.planData, success: true };
+        } else if (isActionMode) {
+          const res = await fetch("/api/video/action-plan", {
+            method: "POST",
+            signal: runController.signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt: promptText,
+              styleId: actionStyleId,
+              characterAnchor: characterAnchor.trim() || actionPreset.defaultAnchor,
+              language: activeLanguage,
+              aspectRatio: activeFormat,
+            }),
+          });
+          data = await res.json();
+          if (runGenId !== generationIdRef.current) return;
+          if (!res.ok || !data.success || !Array.isArray(data.scenes) || data.scenes.length === 0) {
+            throw new Error(data.error || "Action storyboard planning failed.");
+          }
         } else {
           const res = await fetch("/api/video/viral-plan", {
             method: "POST",
@@ -2180,12 +2305,18 @@ export const VideoCharacterStudio: React.FC = () => {
         if (runGenId !== generationIdRef.current) return;
 
         const allowedMotions = ["ORBITAL", "WARP", "RADAR", "CINEMATIC_PAN", "ZOOM_IN", "PAN_LEFT"];
-        const projectTitle = data.title || data.titleMl || `${genreConf.label} Viral Reel`;
+        const projectTitle =
+          data.title ||
+          data.titleMl ||
+          (isActionMode ? actionPreset.label : `${genreConf.label} Viral Reel`);
         let builtScenes: StoryScene[] = data.scenes.map((s: any, idx: number) => {
           const title = s.title || `Scene ${idx + 1}`;
           const narrationMl = sanitizeClientSpokenNarration(s.narrationMl || s.narration || s.narrationEn || "");
           const narrationEn = sanitizeClientSpokenNarration(s.narrationEn || s.narration || s.narrationMl || "");
-          const visualPrompt = (s.visualPrompt || `${title}, cinematic photorealistic still`).trim();
+          const rawVisualPrompt = (s.visualPrompt || `${title}, cinematic photograph`).trim();
+          const visualPrompt = visualDna.enabled
+            ? injectCinematicRealismLocal(rawVisualPrompt, visualDna).prompt
+            : rawVisualPrompt;
           const subMl = sanitizeClientSpokenNarration(s.subtitleMl || narrationMl || title);
           const subEn = sanitizeClientSpokenNarration(s.subtitleEn || narrationEn || "");
           return {
@@ -2201,6 +2332,7 @@ export const VideoCharacterStudio: React.FC = () => {
               ? (s.cameraMotion as CameraMotion)
               : "ZOOM_IN",
             sfx: typeof s.sfx === "string" && s.sfx ? s.sfx : "none",
+            actionEffect: typeof s.actionEffect === "string" ? s.actionEffect : undefined,
             isHook: idx === 0 || Boolean(s.isHook),
           };
         });
@@ -2464,12 +2596,28 @@ export const VideoCharacterStudio: React.FC = () => {
 
         const generatedReel: StoryReelData = {
           title: projectTitle,
-          mood: activeMood,
+          mood: isActionMode ? "horror" : activeMood,
           aspectRatio: activeFormat,
           genre: activeGenre,
           language: activeLanguage,
           viralMeta,
           scenes: builtScenes,
+          directorDna: visualDna,
+          ...(isActionMode
+            ? {
+                actionConfig: {
+                  styleId: actionStyleId,
+                  grade: actionGrade,
+                  characterAnchor: characterAnchor.trim() || actionPreset.defaultAnchor,
+                  rain: actionRain,
+                  embers: actionEmbers,
+                  flare: actionFlare,
+                  letterbox: actionLetterbox,
+                  shakeIntensity: actionPreset.shakeIntensity,
+                  speedRamp: actionSpeedRamp,
+                },
+              }
+            : {}),
         };
         reelDataRef.current = generatedReel;
         setReelData(generatedReel);
@@ -2520,6 +2668,16 @@ export const VideoCharacterStudio: React.FC = () => {
       aspectFormat,
       selectedVoice,
       visualMode,
+      studioMode,
+      actionStyleId,
+      characterAnchor,
+      actionGrade,
+      actionRain,
+      actionEmbers,
+      actionFlare,
+      actionSpeedRamp,
+      actionLetterbox,
+      visualDna,
       purgePreviousProject,
       loadImageWithRetry,
       decodePaddedAudioUrl,
@@ -2921,7 +3079,139 @@ export const VideoCharacterStudio: React.FC = () => {
       const act = (directive.action || "").toLowerCase();
       const params = directive.parameters || {};
       if (act === "clear_project" || act === "new_project" || act === "reset") {
+        setImportedCgiClip((prev) => {
+          if (prev?.ownedUrl) URL.revokeObjectURL(prev.url);
+          return null;
+        });
         await purgeProjectRef.current({ keepPrompt: false, silent: false });
+        return;
+      }
+      if (act === "import_cgi_video") {
+        const incomingBlob = params.blob instanceof Blob ? params.blob : null;
+        const incomingUrl =
+          incomingBlob
+            ? URL.createObjectURL(incomingBlob)
+            : typeof params.blobUrl === "string"
+            ? params.blobUrl
+            : "";
+        if (!incomingUrl) return;
+        const incomingAspect: AspectFormat =
+          params.aspectRatio === "16:9" ? "16:9" : "9:16";
+        const incomingTitle =
+          typeof params.title === "string" && params.title.trim()
+            ? params.title.trim()
+            : "3D CGI Assembly Render";
+        const incomingPrompt =
+          typeof params.prompt === "string" && params.prompt.trim()
+            ? params.prompt.trim()
+            : `${incomingTitle} — cinematic 3D vehicle assembly reveal`;
+        const incomingDuration =
+          typeof params.durationSec === "number" && Number.isFinite(params.durationSec)
+            ? params.durationSec
+            : 12;
+        const incomingMime =
+          typeof params.mimeType === "string" && params.mimeType
+            ? params.mimeType
+            : incomingBlob?.type || "video/webm";
+        setImportedCgiClip((prev) => {
+          if (prev?.ownedUrl) URL.revokeObjectURL(prev.url);
+          return {
+            url: incomingUrl,
+            mimeType: incomingMime,
+            title: incomingTitle,
+            aspectRatio: incomingAspect,
+            durationSec: incomingDuration,
+            prompt: incomingPrompt,
+            ownedUrl: Boolean(incomingBlob),
+          };
+        });
+        setAspectFormat(incomingAspect);
+        setSelectedGenre("tech");
+        setCustomPrompt(
+          `Create an exciting Malayalam viral reel narration for: ${incomingPrompt}`
+        );
+        return;
+      }
+      if (act === "import_flow_asset" && params.sourceModule === "GOOGLE_FLOW_STUDIO" && params.asset?.mediaUrl) {
+        const flowAsset = params.asset as {
+          id?: string;
+          type?: "video" | "image";
+          mediaUrl: string;
+          aspectRatio?: "9:16" | "16:9" | "1:1";
+          durationSeconds?: number;
+        };
+        const meta = (params.sceneMetadata || {}) as {
+          originalPrompt?: string;
+          enhancedVisualPrompt?: string;
+          cameraMotion?: string;
+          suggestedMalayalamSubtitle?: string;
+          suggestedMood?: string;
+        };
+        const aspect: AspectFormat = flowAsset.aspectRatio === "16:9" ? "16:9" : "9:16";
+        const mlSub = String(meta.suggestedMalayalamSubtitle || meta.originalPrompt || "ഗൂഗിൾ ഫ്ലോ സീൻ").trim();
+        const enPrompt = String(meta.enhancedVisualPrompt || meta.originalPrompt || "Google Flow cinematic frame").trim();
+        const camRaw = String(meta.cameraMotion || "").toLowerCase();
+        const camMotion: CameraMotion = camRaw.includes("drone")
+          ? "ORBITAL"
+          : camRaw.includes("push")
+          ? "ZOOM_IN"
+          : camRaw.includes("whip")
+          ? "PAN_LEFT"
+          : "CINEMATIC_PAN";
+        const durationSec = Math.max(3, Math.min(15, Number(flowAsset.durationSeconds) || 5));
+
+        const mappedMood: ReelMood =
+          String(meta.suggestedMood || "").toLowerCase().includes("emotional")
+            ? "emotional"
+            : String(meta.suggestedMood || "").toLowerCase().includes("action")
+            ? "horror"
+            : "emotional";
+
+        if (flowAsset.type === "video") {
+          setImportedCgiClip((prev) => {
+            if (prev?.ownedUrl) URL.revokeObjectURL(prev.url);
+            return {
+              url: flowAsset.mediaUrl,
+              mimeType: "video/webm",
+              title: `Google Flow • ${meta.cameraMotion || "Clip"}`,
+              aspectRatio: aspect,
+              durationSec,
+              prompt: enPrompt,
+              ownedUrl: false,
+            };
+          });
+        }
+
+        setAspectFormat(aspect);
+        setCustomPrompt(mlSub);
+        setReelData((prev) => {
+          const existingScenes = prev?.scenes ?? [];
+          const nextIdx = existingScenes.length + 1;
+          const appendedScene: StoryScene = {
+            sceneIndex: nextIdx,
+            title: `Flow Scene ${nextIdx}`,
+            durationSec,
+            narrationMl: mlSub,
+            narrationEn: enPrompt.slice(0, 120),
+            subtitleMl: mlSub,
+            subtitleEn: enPrompt.slice(0, 120),
+            visualPrompt: enPrompt,
+            cameraMotion: camMotion,
+            imageUrl: flowAsset.type === "image" ? flowAsset.mediaUrl : undefined,
+            artModel: "GOOGLE_FLOW_STUDIO",
+            sfx: "whoosh",
+          };
+          return {
+            title: prev?.title || "Google Flow Malayalam Reel",
+            mood: prev?.mood || mappedMood,
+            aspectRatio: aspect,
+            scenes: [...existingScenes, appendedScene],
+            genre: prev?.genre,
+            language: prev?.language || "malayalam",
+            viralMeta: prev?.viralMeta,
+            actionConfig: prev?.actionConfig,
+          };
+        });
         return;
       }
       if (act === "set_prompt" && typeof params.prompt === "string") {
@@ -3073,42 +3363,259 @@ export const VideoCharacterStudio: React.FC = () => {
         </div>
       )}
 
+      {/* Imported 3D CGI Assembly Studio Bridge Card */}
+      {importedCgiClip && (
+        <div className="rounded-xl border border-amber-400/45 bg-[#071222] p-4 flex flex-col md:flex-row gap-4 items-start">
+          <div
+            className={`shrink-0 rounded-lg overflow-hidden border border-cyan-500/35 bg-black ${
+              importedCgiClip.aspectRatio === "9:16"
+                ? "w-40 aspect-[9/16]"
+                : "w-full md:w-72 aspect-video"
+            }`}
+          >
+            <video
+              src={importedCgiClip.url}
+              controls
+              playsInline
+              loop
+              className="w-full h-full object-contain"
+            />
+          </div>
+          <div className="flex-1 min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 text-[10px] font-mono rounded bg-amber-500/15 text-amber-200 border border-amber-400/40">
+                IMPORTED FROM 3D CGI STUDIO
+              </span>
+              <span className="text-[11px] font-mono text-cyan-300">
+                {importedCgiClip.aspectRatio} · {importedCgiClip.durationSec}s
+              </span>
+            </div>
+            <h3 className="text-sm font-bold text-white truncate">
+              {importedCgiClip.title}
+            </h3>
+            <p className="text-xs text-slate-300">
+              {importedCgiClip.prompt}
+            </p>
+            <p className="text-[11px] text-cyan-200/75">
+              Ready for Malayalam voiceover, word-highlight captions, and background music.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  void generateReelRef.current("tech", customPrompt, true, {
+                    aspectFormat: importedCgiClip.aspectRatio,
+                  });
+                }}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Generate Malayalam Voiceover &amp; Captions</span>
+              </button>
+              <a
+                href={importedCgiClip.url}
+                download={`cgi-${importedCgiClip.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${
+                  importedCgiClip.mimeType.includes("mp4") ? "mp4" : "webm"
+                }`}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/45 text-emerald-200 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download CGI Clip</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportedCgiClip((prev) => {
+                    if (prev?.ownedUrl) URL.revokeObjectURL(prev.url);
+                    return null;
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-200 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Dismiss</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Grid: Generator Controls (Left) + Cinema Preview & Export (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-5 space-y-5">
           <div className="rounded-xl bg-[#061224]/85 border border-cyan-500/30 p-5 space-y-4 shadow-[0_0_24px_rgba(0,240,255,0.08)]">
             <h3 className="text-sm font-semibold text-cyan-100 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-cyan-300" />
-              <span>1. Viral Genre, Language &amp; 4K Format</span>
+              <span>1. Studio Mode, Style &amp; 4K Format</span>
             </h3>
 
-            {/* Viral Storytelling Genre Selector */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {(Object.keys(VIRAL_GENRE_CONFIG) as ViralGenreId[]).map((g) => {
-                const conf = VIRAL_GENRE_CONFIG[g];
-                const Icon = conf.icon;
-                const active = selectedGenre === g;
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => setSelectedGenre(g)}
-                    className={`p-2.5 rounded-lg border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                      active
-                        ? "bg-cyan-500/20 border-cyan-400 text-white shadow-[0_0_16px_rgba(0,240,255,0.2)]"
-                        : "bg-slate-900/70 border-slate-700/70 text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    <Icon className={`w-5 h-5 ${conf.color}`} />
-                    <span className="text-[11px] font-bold text-center leading-tight">{conf.label}</span>
-                    <span className="text-[10px] text-slate-400 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ backgroundColor: conf.accentHex }} />
-                      {conf.mlLabel}
-                    </span>
-                  </button>
-                );
-              })}
+            {/* Mode Switcher: Storytelling vs Cinematic Action & Movie Director */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#030914] p-1 border border-cyan-500/25">
+              <button
+                type="button"
+                onClick={() => setStudioMode("storytelling")}
+                className={`py-2 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  studioMode === "storytelling"
+                    ? "bg-cyan-500/25 text-cyan-100 border border-cyan-400/50"
+                    : "text-slate-400 hover:text-white border border-transparent"
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Storytelling Mode</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioMode("action_director");
+                  setVisualMode("photorealistic");
+                }}
+                className={`py-2 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  studioMode === "action_director"
+                    ? "bg-amber-500/25 text-amber-100 border border-amber-400/55"
+                    : "text-slate-400 hover:text-white border border-transparent"
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5 text-amber-300" />
+                <span>Movie Director Mode</span>
+              </button>
             </div>
+
+            {studioMode === "storytelling" ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {(Object.keys(VIRAL_GENRE_CONFIG) as ViralGenreId[]).map((g) => {
+                  const conf = VIRAL_GENRE_CONFIG[g];
+                  const Icon = conf.icon;
+                  const active = selectedGenre === g;
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setSelectedGenre(g)}
+                      className={`p-2.5 rounded-lg border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                        active
+                          ? "bg-cyan-500/20 border-cyan-400 text-white shadow-[0_0_16px_rgba(0,240,255,0.2)]"
+                          : "bg-slate-900/70 border-slate-700/70 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <Icon className={`w-5 h-5 ${conf.color}`} />
+                      <span className="text-[11px] font-bold text-center leading-tight">{conf.label}</span>
+                      <span className="text-[10px] text-slate-400 flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ backgroundColor: conf.accentHex }} />
+                        {conf.mlLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-lg bg-[#040a16] border border-amber-500/30 p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(Object.keys(ACTION_STYLE_PRESETS) as ActionStyleId[]).map((sid) => {
+                    const p = ACTION_STYLE_PRESETS[sid];
+                    const active = actionStyleId === sid;
+                    return (
+                      <button
+                        key={sid}
+                        type="button"
+                        onClick={() => {
+                          setActionStyleId(sid);
+                          setCharacterAnchor(p.defaultAnchor);
+                          setActionGrade(p.grade);
+                          setActionRain(p.rain);
+                          setActionEmbers(p.embers);
+                          setActionFlare(p.flare);
+                          setActionSpeedRamp(p.speedRamp);
+                          setActionLetterbox(p.letterbox);
+                        }}
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                          active
+                            ? "bg-amber-500/18 border-amber-400/70 text-white"
+                            : "bg-slate-900/70 border-slate-700/70 text-slate-300 hover:border-amber-400/40"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: p.accentHex }}
+                          />
+                          <span className="text-[11px] font-bold leading-tight">{p.label}</span>
+                        </div>
+                        <p className="text-[10px] text-amber-200/80 mt-0.5">{p.mlLabel}</p>
+                        <p className="text-[9px] text-slate-400 mt-0.5 line-clamp-2">{p.tagline}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Character Anchor for cross-scene consistency */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-mono uppercase tracking-wider text-amber-300 block">
+                    Character Anchor (Consistent Outfit, Hair, Lighting &amp; Face)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={characterAnchor}
+                    onChange={(e) => setCharacterAnchor(e.target.value)}
+                    placeholder="Describe hero outfit, beard/hair, lighting & facial look locked across all 5 shots..."
+                    className="w-full rounded-md bg-[#020610] border border-amber-500/35 p-2 text-[11px] text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                {/* Color Grade Selector */}
+                <div className="space-y-1">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-300/80 block">
+                    Color Grading LUT
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: "teal_orange", label: "Teal & Orange" },
+                        { id: "noir_contrast", label: "Noir Cyan" },
+                        { id: "golden_fire", label: "Golden Fire" },
+                        { id: "cyber_neon", label: "Cyber Neon" },
+                      ] as const
+                    ).map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setActionGrade(g.id)}
+                        className={`py-1 px-1.5 rounded text-[10px] font-mono border cursor-pointer ${
+                          actionGrade === g.id
+                            ? "bg-amber-500/25 border-amber-400 text-amber-100"
+                            : "bg-slate-900/70 border-slate-700 text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Live Action VFX Toggles */}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: "Rain Streaks", active: actionRain, toggle: () => setActionRain((v) => !v) },
+                    { label: "Fire Embers", active: actionEmbers, toggle: () => setActionEmbers((v) => !v) },
+                    { label: "Anamorphic Flare", active: actionFlare, toggle: () => setActionFlare((v) => !v) },
+                    { label: "Speed Ramp + Shake", active: actionSpeedRamp, toggle: () => setActionSpeedRamp((v) => !v) },
+                    { label: "2.39:1 Letterbox", active: actionLetterbox, toggle: () => setActionLetterbox((v) => !v) },
+                  ].map((fx) => (
+                    <button
+                      key={fx.label}
+                      type="button"
+                      onClick={fx.toggle}
+                      className={`px-2 py-1 rounded text-[10px] font-mono border cursor-pointer ${
+                        fx.active
+                          ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-100"
+                          : "bg-slate-900/60 border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      {fx.active ? "ON · " : ""}{fx.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Language Selector */}
             <div className="space-y-1.5">
@@ -3257,31 +3764,55 @@ export const VideoCharacterStudio: React.FC = () => {
               </div>
             </div>
 
+            <CinematicDirectorPanel
+              prompt={customPrompt}
+              visualDna={visualDna}
+              onChangeVisualDna={setVisualDna}
+              onApplyEnhancedPrompt={(enriched, metaNote) => {
+                setCustomPrompt(enriched);
+                showNotice(`Kerala Realism injected (${metaNote})`);
+              }}
+            />
+
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-cyan-100/90 block">
-                Story Topic / Prompt (Malayalam or English)
+                {studioMode === "action_director"
+                  ? "Movie Scene Idea (Malayalam, Manglish, or English)"
+                  : "Story Topic / Prompt (Malayalam or English)"}
               </label>
               <textarea
                 rows={3}
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}
-                placeholder={`e.g., ${VIRAL_GENRE_CONFIG[selectedGenre].defaultPrompt}...`}
+                placeholder={
+                  studioMode === "action_director"
+                    ? `e.g., ${ACTION_STYLE_PRESETS[actionStyleId].defaultPrompt}`
+                    : `e.g., ${VIRAL_GENRE_CONFIG[selectedGenre].defaultPrompt}...`
+                }
                 className="w-full rounded-lg bg-[#030914] border border-cyan-500/30 p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 leading-relaxed"
               />
               <p className="text-[10px] text-slate-400 leading-relaxed">
-                The engine locks a 3-second scroll-stopping hook, rises emotionally, loops the ending, and returns caption, hashtags, posting times + SFX plan.
+                {studioMode === "action_director"
+                  ? "Generates a 5-scene mass action storyboard with Character Anchor consistency, punchy Malayalam dialogues & auto-synced thunder/sword/punch/bass-drop SFX."
+                  : "The engine locks a 3-second scroll-stopping hook, rises emotionally, loops the ending, and returns caption, hashtags, posting times + SFX plan."}
               </p>
             </div>
 
             <button
               onClick={() => handleGenerateStoryReel()}
               disabled={isGenerating}
-              className="w-full py-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-[0_0_20px_rgba(0,240,255,0.25)] cursor-pointer"
+              className={`w-full py-3 rounded-lg disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                studioMode === "action_director"
+                  ? "bg-amber-600 hover:bg-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.28)]"
+                  : "bg-cyan-600 hover:bg-cyan-500 shadow-[0_0_20px_rgba(0,240,255,0.25)]"
+              }`}
             >
-              {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}
+              {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : studioMode === "action_director" ? <Flame className="w-4 h-4" /> : <Film className="w-4 h-4" />}
               <span>
                 {isGenerating
-                  ? genStage || "Generating Viral Story Reel..."
+                  ? genStage || "Generating..."
+                  : studioMode === "action_director"
+                  ? "Generate 5-Scene Action Movie Reel"
                   : visualMode === "motion_graphics"
                   ? "Generate Viral Motion Graphics Reel"
                   : "Generate Viral Story Reel"}

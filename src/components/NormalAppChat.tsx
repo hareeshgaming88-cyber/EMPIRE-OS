@@ -35,13 +35,29 @@ import { JarvisAutoRepairHud } from "./JarvisAutoRepairHud";
 import { MasterPlan, PlanStep, UserConsentRequest } from "../types/empire";
 import { MainAiParticleFace, AiFaceState } from "./MainAiParticleFace";
 import { useAppHealth } from "../context/AppHealthContext";
-import { dispatchTabAction } from "../state/appActionBus";
+import { dispatchTabAction, subscribeTabActions } from "../state/appActionBus";
 import {
   jarvisNeuralVoice,
   JARVIS_VOICE_OPTIONS,
   JarvisVoiceId,
   JarvisVoiceSnapshot,
 } from "../services/jarvisNeuralVoice";
+import {
+  AUTONOMOUS_QUICK_CHIPS,
+  detectAutonomousPipelineIntent,
+  runAutonomousPipeline,
+  type DetectedPipelineIntent,
+  type OrchestratorRunState,
+} from "../services/jarvisOrchestrator";
+import { AutonomousWorkflowCard } from "./jarvis/AutonomousWorkflowCard";
+import { JarvisDynamicPlanCard } from "./jarvis/JarvisDynamicPlanCard";
+import {
+  getAgentSessionMemory,
+  retryDynamicAgentStep,
+  runDynamicAgentWorkflow,
+  shouldUseDynamicAgentBrain,
+  type DynamicAgentRun,
+} from "../services/jarvisAgentBrain";
 
 export type VoiceLangMode = "auto" | "ml-IN" | "en-IN";
 
@@ -80,6 +96,8 @@ export interface ChatMessage {
   model?: string;
   provider?: string;
   isError?: boolean;
+  orchestratorRunId?: string;
+  agentRunId?: string;
 }
 
 interface NormalAppChatProps {
@@ -189,6 +207,8 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   const [isCommandSwitching, setIsCommandSwitching] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [codePatchStatuses, setCodePatchStatuses] = useState<Record<string, string>>({});
+  const [orchestratorRuns, setOrchestratorRuns] = useState<Record<string, OrchestratorRunState>>({});
+  const [agentRuns, setAgentRuns] = useState<Record<string, DynamicAgentRun>>({});
   const [voiceState, setVoiceState] = useState<JarvisVoiceSnapshot>(() =>
     jarvisNeuralVoice.getSnapshot()
   );
@@ -431,9 +451,10 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
         }
 
         if (
-          cmd.actionType === "NAVIGATE_WORKSPACE" ||
-          cmd.actionType === "RUN_DIAGNOSTICS" ||
-          cmd.actionType === "MODULE_DIRECTIVE"
+          navTarget !== "video_studio" &&
+          (cmd.actionType === "NAVIGATE_WORKSPACE" ||
+            cmd.actionType === "RUN_DIAGNOSTICS" ||
+            cmd.actionType === "MODULE_DIRECTIVE")
         ) {
           setIsCommandSwitching(true);
           if (navTimerRef.current) clearTimeout(navTimerRef.current);
@@ -485,10 +506,182 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
     }
   };
 
+  const launchAutonomousPipeline = useCallback(
+    async (
+      intent: DetectedPipelineIntent,
+      originalText: string,
+      mode: "text" | "voice" = "text",
+      skipUserBubble = false
+    ) => {
+      // Immediately bring Jarvis Core to the foreground & switch out of Step Planner
+      setChatMode("quick_assistant");
+      onNavigateToModule?.("jarvis");
+
+      if (!skipUserBubble) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `user-${Date.now()}`,
+            sender: "user",
+            text: originalText,
+            isVoiceTranscript: mode === "voice",
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
+      }
+
+      const aiMsgId = `ai-orch-${Date.now()}`;
+      let boundRunId = "";
+
+      setIsProcessingLocal(true);
+      try {
+        await runAutonomousPipeline({
+          intent,
+          onUpdate: (runState) => {
+            if (!boundRunId) {
+              boundRunId = runState.runId;
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: aiMsgId,
+                  sender: "ai",
+                  text: `Launching **${runState.headline}** — executing all 4 HD frames & 4-layer synced audio automatically inside Jarvis Core.`,
+                  timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                  source: "JARVIS_AUTONOMOUS_ORCHESTRATOR",
+                  orchestratorRunId: runState.runId,
+                },
+              ]);
+            }
+            setOrchestratorRuns((prev) => ({
+              ...prev,
+              [runState.runId]: runState,
+            }));
+          },
+        });
+      } finally {
+        setIsProcessingLocal(false);
+      }
+    },
+    [onNavigateToModule]
+  );
+
+  // Listen for global autonomous triggers fired from ANY active screen (e.g., EmpireOsMainUI)
+  useEffect(() => {
+    return subscribeTabActions("jarvis", (payload) => {
+      const act = (payload.action || "").toLowerCase().trim();
+      if (act === "focus_and_run" || act === "run_pipeline") {
+        const command = String(payload.parameters?.command || "").trim();
+        if (!command) return;
+        const intent = detectAutonomousPipelineIntent(command);
+        if (intent) {
+          void launchAutonomousPipeline(intent, command, "text");
+        }
+      }
+    });
+  }, [launchAutonomousPipeline]);
+
+  const launchDynamicAgent = useCallback(
+    async (
+      promptText: string,
+      mode: "text" | "voice" = "text",
+      skipUserBubble = false
+    ) => {
+      setChatMode("quick_assistant");
+      onNavigateToModule?.("jarvis");
+
+      if (!skipUserBubble) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `user-${Date.now()}`,
+            sender: "user",
+            text: promptText,
+            isVoiceTranscript: mode === "voice",
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
+      }
+
+      const aiMsgId = `ai-agent-${Date.now()}`;
+      let boundRunId = "";
+
+      setIsProcessingLocal(true);
+      try {
+        const snapshot = getSnapshot();
+        await runDynamicAgentWorkflow({
+          prompt: promptText,
+          history: buildHistoryPayload(),
+          osContext: {
+            activeTab: activeTabKey || "jarvis",
+            healthStatus: snapshot ? "monitored" : "ok",
+            recentAssets: getAgentSessionMemory(),
+          },
+          onUpdate: (runState) => {
+            if (!boundRunId) {
+              boundRunId = runState.runId;
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: aiMsgId,
+                  sender: "ai",
+                  text: `Engaging **Jarvis Dynamic Agentic Brain** — planning tools live from your request and OS state.`,
+                  timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                  source: "JARVIS_DYNAMIC_BRAIN",
+                  agentRunId: runState.runId,
+                },
+              ]);
+            }
+            setAgentRuns((prev) => ({
+              ...prev,
+              [runState.runId]: runState,
+            }));
+          },
+        });
+      } finally {
+        setIsProcessingLocal(false);
+      }
+    },
+    [activeTabKey, onNavigateToModule]
+  );
+
+  const handleRetryAgentStep = useCallback(
+    (runId: string, stepIdx: number) => {
+      const target = agentRuns[runId];
+      if (!target) return;
+      void retryDynamicAgentStep(target, stepIdx, (updated) => {
+        setAgentRuns((prev) => ({
+          ...prev,
+          [runId]: updated,
+        }));
+      });
+    },
+    [agentRuns]
+  );
+
   // Text message dispatch
   const handleDispatch = async (overrideText?: string, mode: "text" | "voice" = "text") => {
     const textToSend = (overrideText !== undefined ? overrideText : inputVal).trim();
     if (!textToSend || isProcessingLocal || isAnalyzingAudio) return;
+
+    const isMultiDomain =
+      /\b(and|then|after that|that product|that bus|same|previous)\b/i.test(textToSend) ||
+      (/meesho|product|gadget/i.test(textToSend) && /video|reel/i.test(textToSend)) ||
+      /home|villa|house|floor\s*plan|market|stock|share|nifty|btc|tatamotors|reliance|app|website|game|health|diagnostic|audit|repair/i.test(textToSend);
+
+    const autoIntent = !isMultiDomain ? detectAutonomousPipelineIntent(textToSend) : null;
+    if (autoIntent) {
+      if (overrideText === undefined) setInputVal("");
+      setVoiceStatusNote(null);
+      await launchAutonomousPipeline(autoIntent, textToSend, mode);
+      return;
+    }
+
+    if (shouldUseDynamicAgentBrain(textToSend)) {
+      if (overrideText === undefined) setInputVal("");
+      setVoiceStatusNote(null);
+      await launchDynamicAgent(textToSend, mode);
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
@@ -599,6 +792,21 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
             timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           },
         ]);
+      }
+
+      const voiceIsMultiDomain =
+        Boolean(heardText) &&
+        (/\b(and|then|that product|same|previous)\b/i.test(heardText) ||
+          /home|villa|market|stock|share|app|game|health|audit|diagnostic/i.test(heardText));
+      const voiceAutoIntent =
+        heardText && !voiceIsMultiDomain ? detectAutonomousPipelineIntent(heardText) : null;
+      if (voiceAutoIntent) {
+        await launchAutonomousPipeline(voiceAutoIntent, heardText, "voice", true);
+        return;
+      }
+      if (heardText && shouldUseDynamicAgentBrain(heardText)) {
+        await launchDynamicAgent(heardText, "voice", true);
+        return;
       }
 
       applyAssistantResponse(data, "voice");
@@ -896,9 +1104,26 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
   const [showAutoRepairHud, setShowAutoRepairHud] = useState(false);
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-8.5rem)] max-w-4xl mx-auto w-full space-y-4">
+    <div className="flex flex-col min-h-[calc(100vh-8.5rem)] max-w-4xl mx-auto w-full space-y-3">
+      {/* Sticky Top Autonomous Quick Chips — immediately visible on mobile without scrolling */}
+      <div className="sticky top-0 z-20 -mx-1 px-1 pt-1 pb-2 bg-gradient-to-b from-[#040c1c] via-[#040c1c]/95 to-transparent">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap [-webkit-overflow-scrolling:touch]">
+          {AUTONOMOUS_QUICK_CHIPS.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => void handleDispatch(chip.command)}
+              disabled={isProcessingLocal || isAnalyzingAudio}
+              className="shrink-0 min-h-[40px] px-3.5 py-2 jarvis-hud-chamfer-sm bg-gradient-to-r from-cyan-500/25 via-sky-500/20 to-blue-600/25 hover:from-cyan-500/35 hover:to-blue-600/35 border border-[#00F0FF]/70 text-[11.5px] font-bold text-white shadow-[0_0_16px_rgba(0,240,255,0.2)] transition-all whitespace-nowrap disabled:opacity-50 cursor-pointer touch-manipulation active:scale-[0.97]"
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Compact Single Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
         <div className="flex items-center gap-2">
           <div className="inline-flex items-center p-0.5 jarvis-hud-chamfer-sm bg-[#041022]/90 border border-cyan-500/35">
             <button
@@ -1148,6 +1373,23 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                       </div>
                     )}
 
+                    {/* Live Autonomous Multi-Studio Progress & Playable Output Card */}
+                    {!isUser && m.orchestratorRunId && orchestratorRuns[m.orchestratorRunId] && (
+                      <AutonomousWorkflowCard
+                        run={orchestratorRuns[m.orchestratorRunId]}
+                        onOpenStudio={(target) => onNavigateToModule?.(target)}
+                      />
+                    )}
+
+                    {/* Collapsible Jarvis Dynamic Agentic Plan & Chained Execution Card */}
+                    {!isUser && m.agentRunId && agentRuns[m.agentRunId] && (
+                      <JarvisDynamicPlanCard
+                        run={agentRuns[m.agentRunId]}
+                        onRetryStep={handleRetryAgentStep}
+                        onOpenStudio={(target) => onNavigateToModule?.(target)}
+                      />
+                    )}
+
                     {/* Clean Action Card when Jarvis triggers an Empire OS command */}
                     {!isUser && m.dispatchedTo && (
                       <div className="mt-3 p-3 rounded-xl bg-[#0F172A] border border-[#334155] text-xs space-y-2">
@@ -1313,9 +1555,9 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
 
           {/* Sticky Composer at bottom of Jarvis workspace */}
           <div className="sticky bottom-0 pt-3 pb-1 bg-gradient-to-t from-[#061224] via-[#061224]/95 to-transparent space-y-2.5">
-            {/* Single-Row Unique Tool Quick-Action Chips */}
+            {/* Navigation Quick Prompts */}
             {!isListening && (
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 flex-nowrap">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 flex-nowrap [-webkit-overflow-scrolling:touch]">
                 <Sparkles className="w-3.5 h-3.5 text-[#00F0FF] shrink-0" />
                 {quickPrompts.map((qp) => (
                   <button
@@ -1323,7 +1565,7 @@ export const NormalAppChat: React.FC<NormalAppChatProps> = ({
                     type="button"
                     onClick={() => void handleDispatch(qp.text)}
                     disabled={isProcessingLocal || isAnalyzingAudio}
-                    className="shrink-0 px-3 py-1 jarvis-hud-chamfer-sm bg-[#041022]/90 hover:bg-cyan-500/20 border border-cyan-500/35 text-xs font-medium text-cyan-100 hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                    className="shrink-0 px-3 py-1 jarvis-hud-chamfer-sm bg-[#041022]/90 hover:bg-cyan-500/20 border border-cyan-500/35 text-xs font-medium text-cyan-100 hover:text-white transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer touch-manipulation"
                   >
                     {qp.label}
                   </button>

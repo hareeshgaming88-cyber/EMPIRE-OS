@@ -2051,7 +2051,8 @@ export default function App() {
     let screenshotSha256 = "";
 
     try {
-      const { chromium } = await import("playwright");
+      const pwPkg = "playwright";
+      const { chromium } = await import(/* @vite-ignore */ pwPkg);
       const executablePath = fs.existsSync("/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell")
         ? "/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell"
         : undefined;

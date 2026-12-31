@@ -20,5 +20,21 @@ export default defineConfig(() => {
       ws: false as const,
       watch: null,
     },
+    build: {
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/three/')) return 'vendor-three';
+            if (id.includes('/lucide-react/')) return 'vendor-icons';
+            if (id.includes('/framer-motion/') || id.includes('/motion/')) return 'vendor-motion';
+            if (id.includes('/jszip/') || id.includes('/react-markdown/')) return 'vendor-docs';
+            if (id.includes('/react/') || id.includes('/react-dom/')) return 'vendor-react';
+            return undefined;
+          },
+        },
+      },
+    },
   };
 });

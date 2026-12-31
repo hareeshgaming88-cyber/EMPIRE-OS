@@ -2,7 +2,6 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { spawnSync } from "child_process";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { eventBusService, LogLevel } from "./server/event_bus_service";
@@ -20,12 +19,15 @@ import { selfInstaller } from "./core/self_development/self_installer";
 import { aiProviderManager } from "./core/ai_provider_manager";
 import { kmsDefenseService } from "./core/kms_defense_service";
 import { wifiAuditorRunner } from "./industry/netsec/wifi_auditor_runner";
-import { runVoiceHardeningTestSuite } from "./tests/voice_hardening_suite";
-import { runKMSDefenseTestSuite } from "./tests/kms_defense_suite";
 import { assistantService } from "./server/assistant_service";
 import { appHealthService } from "./server/app_health_service";
 import { registerStudioRoutes } from "./server/studio_routes";
 import { registerGuardianRoutes } from "./server/guardian_routes";
+import { registerCgiStudioRoutes } from "./server/cgi_studio_routes";
+import { registerActionDirectorRoutes } from "./server/action_director_routes";
+import { registerGoogleFlowRoutes } from "./server/google_flow_routes";
+import { registerDirectorEngineRoutes } from "./server/director_engine_routes";
+import { registerJarvisAgentRoutes } from "./server/jarvis_agent_routes";
 import {
   handleMarketAnalyze,
   handleMarketAsk,
@@ -50,21 +52,14 @@ import { performanceOptimizer } from "./core/self_improvement/performance_optimi
 import { capabilityAuditor } from "./core/self_development/capability_auditor";
 import { evolutionPlanner } from "./core/self_development/evolution_planner";
 import { goalManager } from "./core/goals/goal_manager";
-import { runSelfMaintenanceTestSuite } from "./tests/self_maintenance_suite";
-import { runSelfImprovementTestSuite } from "./tests/self_improvement_suite";
-import { runSelfDevelopmentTestSuite } from "./tests/self_development_suite";
-import { runL7EvolutionDemonstration } from "./tests/l7_evolution_demonstration";
 import { missionQueueManager } from "./core/autonomy/mission_queue_manager";
 import { autonomousWorkLoop } from "./core/autonomy/autonomous_work_loop";
 import { resourceManager } from "./core/autonomy/resource_manager";
 import { continuousHealthMonitor } from "./core/autonomy/continuous_health_monitor";
 import { projectTracker } from "./core/autonomy/project_tracker";
 import { weeklyAssessmentEngine } from "./core/autonomy/weekly_assessment_engine";
-import { runLongRunAutonomyTestSuite } from "./tests/long_run_autonomy_suite";
 import { repoIntelligenceService } from "./core/repo_intelligence/repo_intelligence_service";
-import { runRepoIntelligenceTestSuite } from "./tests/repo_intelligence_suite";
 import { autonomousMaintenanceEngine } from "./core/maintenance/maintenance_engine";
-import { runMaintenanceEngineTestSuite } from "./tests/maintenance_engine_suite";
 import {
   applyExactCodePatches,
   consumeCodeRepairProposal,
@@ -500,6 +495,11 @@ async function startServer() {
   app.use(express.json({ limit: "15mb" }));
   registerStudioRoutes(app);
   registerGuardianRoutes(app);
+  registerCgiStudioRoutes(app);
+  registerActionDirectorRoutes(app);
+  registerGoogleFlowRoutes(app);
+  registerDirectorEngineRoutes(app);
+  registerJarvisAgentRoutes(app);
 
   // ==================== TRADING STUDIO: READ-ONLY MARKET DATA & AI TUTOR APIS ====================
   // Yahoo Finance public data only. No broker APIs, deposits, or automated order execution.
@@ -510,12 +510,10 @@ async function startServer() {
   app.post("/api/market/analyze", handleMarketAnalyze);
   app.post("/api/market/ask", handleMarketAsk);
 
-  // Restore any previously generated tool components into toolRegistry on boot
-  try {
-    await selfInstaller.restoreGeneratedTools();
-  } catch {
+  // Restore generated tool components asynchronously so port binding is never delayed
+  void selfInstaller.restoreGeneratedTools().catch(() => {
     // Non-fatal: generated tools can still be created at runtime
-  }
+  });
 
   // API 1: Health check
   app.get("/api/health", (req, res) => {
@@ -2577,6 +2575,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
   // Automated Voice Intent Hardening Regression Suite (Tests Valid, Unsafe, Ambiguous, and Confirmation-Gated Flows)
   app.get("/api/tests/voice-hardening", async (req, res) => {
     try {
+      const { runVoiceHardeningTestSuite } = await import("./tests/voice_hardening_suite");
       const summary = await runVoiceHardeningTestSuite();
       res.json(summary);
     } catch (err: any) {
@@ -2586,6 +2585,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.post("/api/tests/voice-hardening", async (req, res) => {
     try {
+      const { runVoiceHardeningTestSuite } = await import("./tests/voice_hardening_suite");
       const summary = await runVoiceHardeningTestSuite();
       res.json(summary);
     } catch (err: any) {
@@ -2751,17 +2751,9 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
   // AUTOMATED TEST RUNNER ENDPOINTS
   // ==========================================
 
-  app.post("/api/tests/voice-hardening", async (req, res) => {
-    try {
-      const results = await runVoiceHardeningTestSuite();
-      res.json(results);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message || "Failed to run voice test suite" });
-    }
-  });
-
   app.post("/api/tests/kms-defense", async (req, res) => {
     try {
+      const { runKMSDefenseTestSuite } = await import("./tests/kms_defense_suite");
       const results = await runKMSDefenseTestSuite();
       res.json(results);
     } catch (err: any) {
@@ -2907,6 +2899,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.post("/api/tests/self-maintenance", async (req, res) => {
     try {
+      const { runSelfMaintenanceTestSuite } = await import("./tests/self_maintenance_suite");
       const results = await runSelfMaintenanceTestSuite();
       res.json(results);
     } catch (err: any) {
@@ -2916,6 +2909,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.post("/api/tests/self-improvement", async (req, res) => {
     try {
+      const { runSelfImprovementTestSuite } = await import("./tests/self_improvement_suite");
       const results = await runSelfImprovementTestSuite();
       res.json(results);
     } catch (err: any) {
@@ -2925,6 +2919,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.post("/api/tests/self-development", async (req, res) => {
     try {
+      const { runSelfDevelopmentTestSuite } = await import("./tests/self_development_suite");
       const results = await runSelfDevelopmentTestSuite();
       res.json(results);
     } catch (err: any) {
@@ -2934,6 +2929,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.post("/api/tests/l7-demonstration", async (req, res) => {
     try {
+      const { runL7EvolutionDemonstration } = await import("./tests/l7_evolution_demonstration");
       await runL7EvolutionDemonstration();
       res.json({ success: true, message: "L7 Autonomous Evolution Demonstration completed successfully." });
     } catch (err: any) {
@@ -3076,6 +3072,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.post("/api/tests/long-run-autonomy", async (req, res) => {
     try {
+      const { runLongRunAutonomyTestSuite } = await import("./tests/long_run_autonomy_suite");
       const results = await runLongRunAutonomyTestSuite();
       res.json(results);
     } catch (err: any) {
@@ -3390,6 +3387,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.get("/api/tests/repo-intelligence", async (req, res) => {
     try {
+      const { runRepoIntelligenceTestSuite } = await import("./tests/repo_intelligence_suite");
       const success = await runRepoIntelligenceTestSuite();
       res.json({ success, timestamp: new Date().toISOString() });
     } catch (err: any) {
@@ -3436,6 +3434,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
   app.get("/api/tests/maintenance", async (req, res) => {
     try {
+      const { runMaintenanceEngineTestSuite } = await import("./tests/maintenance_engine_suite");
       const success = await runMaintenanceEngineTestSuite();
       res.json({ success, timestamp: new Date().toISOString() });
     } catch (err: any) {
@@ -4304,24 +4303,44 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
     }
   });
 
-  let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;
+  let viteServer: any = null;
+  let viteReadyPromise: Promise<void> | null = null;
 
   // Vite middleware for development vs static build in production
   if (process.env.NODE_ENV !== "production") {
-    viteServer = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: false,
-        ws: false,
-        watch: null,
-      },
-      appType: "spa",
+    viteReadyPromise = (async () => {
+      const { createServer: createViteServer } = await import("vite");
+      viteServer = await createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: false,
+          ws: false,
+          watch: null,
+        },
+        appType: "spa",
+      });
+    })().catch((err) => {
+      console.error("[Empire OS] Vite dev middleware initialization error:", err);
     });
-    app.use(viteServer.middlewares);
+
+    app.use(async (req, res, next) => {
+      if (!viteServer && viteReadyPromise) {
+        await viteReadyPromise;
+      }
+      if (viteServer) {
+        return viteServer.middlewares(req, res, next);
+      }
+      return next();
+    });
   } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    const cwdDist = path.join(process.cwd(), "dist");
+    const distPath = fs.existsSync(path.join(cwdDist, "index.html")) ? cwdDist : __dirname;
+    app.use(express.static(distPath, { index: "index.html" }));
     app.get("*", (req, res) => {
+      if (req.path.startsWith("/api/")) {
+        res.status(404).json({ error: "API route not found" });
+        return;
+      }
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
@@ -4381,6 +4400,7 @@ Plan the orchestration following Master Brain guidelines. Output valid JSON only
 
     try { autonomousWorkLoop.stop(); } catch (_) {}
     try { taskScheduler.stopDaemonLoop(); } catch (_) {}
+    try { agentRuntimeLayer.shutdown(); } catch (_) {}
     try {
       const { androidDeviceBridge } = await import("./core/app_builder/android_device_bridge");
       androidDeviceBridge.stop();

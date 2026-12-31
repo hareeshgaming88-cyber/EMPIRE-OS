@@ -3,6 +3,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   Activity,
   AppWindow,
+  Box,
   Boxes,
   BrainCircuit,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   Minimize2,
   Palette,
   Radio,
+  Scissors,
   Server,
   Settings,
   ShieldAlert,
@@ -71,12 +73,19 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { ConsentModal } from "./ConsentModal";
 import { HolographicArcReactorCore } from "./MainAiParticleFace";
 import { useAppHealth } from "../context/AppHealthContext";
+import { subscribeTabActions } from "../state/appActionBus";
 import { systemPowerMonitor, PowerState } from "../power/system_power_monitor";
 import { HealingIncident, selfHealingService } from "../services/selfHealingService";
 import { TelemetryData, UserConsentRequest } from "../types/empire";
 
 const ArchitecturalStudio3D = lazy(() =>
   import("./ArchitecturalStudio3D").then((m) => ({ default: m.ArchitecturalStudio3D }))
+);
+const CgiAssemblyStudio = lazy(() =>
+  import("./CgiAssemblyStudio").then((m) => ({ default: m.CgiAssemblyStudio }))
+);
+const GoogleFlowStudio = lazy(() =>
+  import("./GoogleFlowStudio").then((m) => ({ default: m.GoogleFlowStudio }))
 );
 
 export type WindowCategory = "creative" | "engineering" | "system";
@@ -190,6 +199,8 @@ const CORE_DOCK_IDS = [
   "meesho_studio",
   "video_tools",
   "arch_studio_3d",
+  "cgi_assembly_studio",
+  "google_flow",
   "game_engine",
   "second_brain",
 ];
@@ -299,7 +310,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
     hudTag: "CLIP-06",
     category: "creative",
     glow: "#0EA5E9",
-    icon: Film,
+    icon: Scissors,
     isOpen: false,
     isMinimized: false,
     isMaximized: false,
@@ -322,6 +333,38 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
     zIndex: 101,
     position: { x: 74, y: 26 },
     size: { width: 920, height: 640 },
+  },
+  cgi_assembly_studio: {
+    id: "cgi_assembly_studio",
+    healthKey: "cgi_assembly_studio",
+    title: "3D CGI Assembly Studio",
+    shortLabel: "CGI Studio",
+    hudTag: "CGI-11",
+    category: "creative",
+    glow: "#00F0FF",
+    icon: Box,
+    isOpen: false,
+    isMinimized: false,
+    isMaximized: false,
+    zIndex: 101,
+    position: { x: 64, y: 22 },
+    size: { width: 980, height: 660 },
+  },
+  google_flow: {
+    id: "google_flow",
+    healthKey: "google_flow",
+    title: "Google Flow Studio (Veo & Imagen)",
+    shortLabel: "Google Flow",
+    hudTag: "FLOW-12",
+    category: "creative",
+    glow: "#38BDF8",
+    icon: Film,
+    isOpen: false,
+    isMinimized: false,
+    isMaximized: false,
+    zIndex: 101,
+    position: { x: 82, y: 28 },
+    size: { width: 1020, height: 680 },
   },
   game_engine: {
     id: "game_engine",
@@ -360,7 +403,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
     healthKey: "project_agent",
     title: "Autonomous Project Task Agent",
     shortLabel: "Task Agent",
-    hudTag: "TASK-10",
+    hudTag: "TASK-13",
     category: "engineering",
     glow: "#10B981",
     icon: CheckSquare,
@@ -376,7 +419,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
     healthKey: "mobile_simulator",
     title: "Mobile Simulator (Flutter)",
     shortLabel: "Mobile Sim",
-    hudTag: "MOBL-11",
+    hudTag: "MOBL-14",
     category: "engineering",
     glow: "#38BDF8",
     icon: Smartphone,
@@ -392,7 +435,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
     healthKey: "diagnostics",
     title: "System Diagnostics & Self-Healing",
     shortLabel: "Diagnostics",
-    hudTag: "DIAG-12",
+    hudTag: "DIAG-15",
     category: "system",
     glow: "#00F0FF",
     icon: Activity,
@@ -565,7 +608,7 @@ const INITIAL_WINDOWS: Record<string, DesktopWindow> = {
   },
   benchmarks: {
     id: "benchmarks",
-    healthKey: "diagnostics",
+    healthKey: "benchmarks",
     title: "Self-Learning Benchmark Dashboard",
     shortLabel: "Benchmarks",
     hudTag: "BNCH-23",
@@ -627,6 +670,18 @@ function resolveWindowId(rawTarget: string): string | null {
     video: "video_tools",
     arch_studio_3d: "arch_studio_3d",
     "3d_studio": "arch_studio_3d",
+    cgi_assembly_studio: "cgi_assembly_studio",
+    cgi_studio: "cgi_assembly_studio",
+    assembly_studio: "cgi_assembly_studio",
+    cgi_assembly: "cgi_assembly_studio",
+    bus_assembly: "cgi_assembly_studio",
+    "3d_cgi": "cgi_assembly_studio",
+    google_flow: "google_flow",
+    flow: "google_flow",
+    flow_studio: "google_flow",
+    flow_engine: "google_flow",
+    veo: "google_flow",
+    imagen: "google_flow",
     game_engine: "game_engine",
     game: "game_engine",
     second_brain: "second_brain",
@@ -927,6 +982,17 @@ export const CyberpunkDesktopOs: React.FC<{
     }));
   }, [focusWindow]);
 
+  // Global auto-focus listener: whenever ANY screen triggers Jarvis Autonomous Orchestrator,
+  // bring Jarvis Core (`jarvis`) straight to the foreground.
+  useEffect(() => {
+    return subscribeTabActions("jarvis", (payload) => {
+      const act = (payload.action || "").toLowerCase().trim();
+      if (act === "focus" || act === "focus_and_run" || act === "run_pipeline") {
+        focusWindow("jarvis");
+      }
+    });
+  }, [focusWindow]);
+
   navigateFromJarvisRef.current = (rawTarget: string) => {
     const sysTarget = resolveSystemSettingsTarget(rawTarget);
     if (sysTarget) {
@@ -1078,6 +1144,41 @@ export const CyberpunkDesktopOs: React.FC<{
             }
           >
             <ArchitecturalStudio3D />
+          </Suspense>
+        );
+      case "cgi_assembly_studio":
+        return (
+          <Suspense
+            fallback={
+              <div className="p-10 text-center text-xs text-cyan-200">
+                Initializing 3D CGI Assembly Studio...
+              </div>
+            }
+          >
+            <CgiAssemblyStudio
+              onOpenVideoStudio={() => {
+                navigateFromJarvisRef.current("video_studio");
+              }}
+              onOpenGoogleFlow={() => {
+                navigateFromJarvisRef.current("google_flow");
+              }}
+            />
+          </Suspense>
+        );
+      case "google_flow":
+        return (
+          <Suspense
+            fallback={
+              <div className="p-10 text-center text-xs text-cyan-200">
+                Initializing Google Flow Studio...
+              </div>
+            }
+          >
+            <GoogleFlowStudio
+              onOpenVideoStudio={() => {
+                navigateFromJarvisRef.current("video_studio");
+              }}
+            />
           </Suspense>
         );
       case "game_engine":
@@ -1267,31 +1368,32 @@ export const CyberpunkDesktopOs: React.FC<{
       <div className="pointer-events-none fixed bottom-20 right-3 w-7 h-7 border-b-2 border-r-2 border-[#00F0FF]/65 z-40" />
 
       {/* TOP HOLOGRAPHIC STATUS HUD BAR */}
-      <header className="absolute top-0 inset-x-0 h-12 bg-[#020617]/90 backdrop-blur-xl border-b border-cyan-400/40 flex items-center justify-between px-4 sm:px-6 z-50 shadow-[0_4px_24px_rgba(0,240,255,0.14)]">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="absolute top-0 inset-x-0 h-12 bg-[#020617]/90 backdrop-blur-xl border-b border-cyan-400/40 flex items-center justify-between px-2.5 sm:px-6 gap-2 z-50 shadow-[0_4px_24px_rgba(0,240,255,0.14)]">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="w-7 h-7 jarvis-hud-chamfer-sm bg-cyan-500/15 border border-[#00F0FF] flex items-center justify-center text-[#00F0FF] shadow-[0_0_12px_rgba(0,240,255,0.45)] shrink-0">
             <Cpu className="w-4 h-4" />
           </div>
-          <span className="font-hud font-bold tracking-widest text-xs sm:text-sm text-[#00F0FF] neon-glow-cyan whitespace-nowrap shrink-0">
-            EMPIRE OS // JARVIS
+          <span className="font-hud font-bold tracking-wider sm:tracking-widest text-[11px] sm:text-sm text-[#00F0FF] neon-glow-cyan whitespace-nowrap shrink-0">
+            EMPIRE OS<span className="hidden sm:inline"> // JARVIS</span>
           </span>
           <span className="hidden md:inline-flex items-center gap-2 text-[11px] font-mono-tech text-cyan-200/80 whitespace-nowrap shrink-0">
             <span>ARC CORE ONLINE · HEALTH {healthScore}% · {userFacingModules.length} APPS</span>
           </span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-2.5 text-xs font-mono-tech text-cyan-100 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs font-mono-tech text-cyan-100 shrink-0">
           <button
             type="button"
             onClick={() => setShowAllToolsDrawer((prev) => !prev)}
-            className={`flex items-center gap-1.5 px-3 py-1 jarvis-hud-chamfer-sm border transition-all cursor-pointer whitespace-nowrap ${
+            className={`min-h-[34px] sm:min-h-0 flex items-center gap-1.5 px-2.5 sm:px-3 py-1 jarvis-hud-chamfer-sm border transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
               showAllToolsDrawer
                 ? "bg-cyan-500/25 border-[#00F0FF] text-white"
                 : "bg-blue-500/15 hover:bg-blue-500/25 border-blue-400/45 text-cyan-200"
             }`}
+            aria-label="All Tools"
           >
             <LayoutGrid className="w-3.5 h-3.5 text-[#00F0FF]" />
-            <span>All Tools</span>
+            <span className="hidden sm:inline">All Tools</span>
           </button>
 
           <button
@@ -1299,7 +1401,7 @@ export const CyberpunkDesktopOs: React.FC<{
             onClick={() => setShowSystemSettingsModal(true)}
             aria-label="System Settings"
             title="System Settings (Diagnostics, Security, EventBus, Benchmarks & Telemetry)"
-            className={`flex items-center gap-1.5 px-2.5 py-1 jarvis-hud-chamfer-sm border transition-all cursor-pointer whitespace-nowrap ${
+            className={`min-h-[34px] sm:min-h-0 flex items-center gap-1.5 px-2.5 py-1 jarvis-hud-chamfer-sm border transition-all cursor-pointer whitespace-nowrap touch-manipulation ${
               showSystemSettingsModal
                 ? "bg-cyan-500/25 border-[#00F0FF] text-white shadow-[0_0_12px_rgba(0,240,255,0.28)]"
                 : "bg-blue-500/15 hover:bg-blue-500/25 border-blue-400/45 text-cyan-200"
@@ -1309,8 +1411,8 @@ export const CyberpunkDesktopOs: React.FC<{
             <span className="hidden sm:inline">Settings</span>
           </button>
 
-          <div className="flex items-center gap-1.5 px-2.5 py-1 jarvis-hud-chamfer-sm bg-[#061224]/90 border border-cyan-500/35 tabular-nums whitespace-nowrap">
-            <Clock className="w-3.5 h-3.5 text-[#00F0FF]" />
+          <div className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 jarvis-hud-chamfer-sm bg-[#061224]/90 border border-cyan-500/35 tabular-nums whitespace-nowrap text-[10px] sm:text-xs">
+            <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#00F0FF]" />
             <span>{timeStr}</span>
           </div>
         </div>
@@ -1737,9 +1839,9 @@ export const CyberpunkDesktopOs: React.FC<{
 
       {/* FLOATING HUD WINDOWS WORKSPACE */}
       <div
-        className={`absolute inset-x-0 top-12 bottom-20 ${
+        className={`absolute inset-x-0 top-12 bottom-24 sm:bottom-20 ${
           isMobile
-            ? "overflow-y-auto px-3 py-3 space-y-3 pointer-events-auto"
+            ? "overflow-y-auto px-2.5 py-2.5 space-y-3 pointer-events-auto [-webkit-overflow-scrolling:touch]"
             : "overflow-hidden pointer-events-none"
         }`}
       >
@@ -1891,9 +1993,9 @@ export const CyberpunkDesktopOs: React.FC<{
       </div>
 
       {/* SLEEK GLOWING BOTTOM COMMAND DOCK WITH ALL TOOLS & NEON UNDERGLOWS */}
-      <div className="absolute bottom-3.5 inset-x-0 flex justify-center z-50 pointer-events-none px-3">
+      <div className="absolute bottom-2.5 sm:bottom-3.5 inset-x-0 flex justify-center z-50 pointer-events-none px-2 sm:px-3">
         <div className="pointer-events-auto jarvis-hud-outer max-w-full">
-          <div className="jarvis-hud-inner px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+          <div className="jarvis-hud-inner px-2 sm:px-4 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 overflow-x-auto overscroll-x-contain no-scrollbar [-webkit-overflow-scrolling:touch]">
             {dockItems.map((item) => {
               const Icon = item.icon;
               const isOpen = item.isOpen && !item.isMinimized;
@@ -1902,7 +2004,7 @@ export const CyberpunkDesktopOs: React.FC<{
                   key={item.id}
                   type="button"
                   onClick={() => focusWindow(item.id)}
-                  className={`group relative px-2.5 py-1.5 jarvis-hud-chamfer-sm transition-all duration-200 cursor-pointer flex flex-col items-center justify-center shrink-0 ${
+                  className={`group relative min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 jarvis-hud-chamfer-sm transition-all duration-200 cursor-pointer flex flex-col items-center justify-center shrink-0 touch-manipulation active:scale-95 ${
                     isOpen
                       ? "bg-cyan-500/20 border border-[#00F0FF]/70 shadow-[0_6px_18px_rgba(0,240,255,0.35)]"
                       : "bg-[#041022]/85 hover:bg-cyan-500/15 border border-cyan-500/25 hover:border-cyan-400/60"
@@ -1911,7 +2013,7 @@ export const CyberpunkDesktopOs: React.FC<{
                   aria-label={item.shortLabel}
                 >
                   <Icon
-                    className="w-4 h-4 sm:w-5 sm:h-5 group-hover:scale-110 transition-transform"
+                    className="w-[18px] h-[18px] sm:w-5 sm:h-5 group-hover:scale-110 transition-transform"
                     style={{
                       color: isOpen ? "#00F0FF" : "#BAE6FD",
                       filter: isOpen ? `drop-shadow(0 0 8px ${item.glow})` : undefined,
@@ -1933,7 +2035,7 @@ export const CyberpunkDesktopOs: React.FC<{
             <button
               type="button"
               onClick={() => setShowAllToolsDrawer((prev) => !prev)}
-              className={`group relative px-2.5 py-1.5 jarvis-hud-chamfer-sm transition-all duration-200 cursor-pointer flex flex-col items-center justify-center shrink-0 ${
+              className={`group relative min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 jarvis-hud-chamfer-sm transition-all duration-200 cursor-pointer flex flex-col items-center justify-center shrink-0 touch-manipulation active:scale-95 ${
                 showAllToolsDrawer
                   ? "bg-cyan-500/25 border border-[#00F0FF] shadow-[0_6px_18px_rgba(0,240,255,0.35)]"
                   : "bg-[#041022]/85 hover:bg-cyan-500/15 border border-cyan-500/35 hover:border-cyan-400/60"
@@ -1942,7 +2044,7 @@ export const CyberpunkDesktopOs: React.FC<{
               aria-label="Apps & Studios"
             >
               <LayoutGrid
-                className="w-4 h-4 sm:w-5 sm:h-5 group-hover:scale-110 transition-transform"
+                className="w-[18px] h-[18px] sm:w-5 sm:h-5 group-hover:scale-110 transition-transform"
                 style={{ color: showAllToolsDrawer ? "#00F0FF" : "#BAE6FD" }}
               />
               <span

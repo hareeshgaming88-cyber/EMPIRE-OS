@@ -209,6 +209,7 @@ export const ArchitecturalStudio3D: React.FC = () => {
       scene.environment = envTarget.texture;
       roomEnv.dispose();
 
+      renderer.domElement.style.touchAction = "none";
       container.innerHTML = "";
       container.appendChild(renderer.domElement);
 
@@ -218,6 +219,10 @@ export const ArchitecturalStudio3D: React.FC = () => {
       controls.minDistance = 6;
       controls.maxDistance = 38;
       controls.maxPolarAngle = Math.PI * 0.48;
+      controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      };
       controls.target.set(0, 0.6, 0.4);
       controls.addEventListener("start", () => {
         // Cancel automated camera preset glide when user manually drags/zooms
@@ -1093,7 +1098,7 @@ export const ArchitecturalStudio3D: React.FC = () => {
             {/* Isolated WebGL Mount — strictly no backdrop-blur overlays above WebGL */}
             <div
               ref={mountRef}
-              className="w-full h-[460px] bg-[#0b1220] relative overflow-hidden"
+              className="w-full h-[360px] sm:h-[460px] bg-[#0b1220] relative overflow-hidden touch-none"
             />
 
             {/* Viewport Camera & Export Bar */}

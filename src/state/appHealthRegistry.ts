@@ -237,11 +237,31 @@ export const INITIAL_TAB_REGISTRY: TabHealthEntry[] = [
   {
     key: "arch_studio_3d",
     label: "2D-to-3D Architectural Studio",
-    group: "system_hub",
+    group: "workspace",
     status: "healthy",
     summary: "2D Floor Plan to 3D Cutaway & Photorealistic Exterior Studio with Gemini Vision, Three.js WebGL, real .obj/.gltf/.glb/.stl CAD model loading, and Pollinations Flux.",
     missingFeatures: [],
     supportedActions: ["open", "set_mode", "parse_floorplan", "generate_exterior"],
+  },
+  {
+    key: "cgi_assembly_studio",
+    label: "3D CGI Assembly Studio",
+    group: "workspace",
+    status: "healthy",
+    summary: "Procedural PBR Three.js 12-second vehicle assembly studio with highway motion streaks, welding sparks, Web Audio synthesizer, AI Scene Director, 60fps video export, and Malayalam Video Studio bridge.",
+    missingFeatures: [],
+    supportedActions: ["open", "play", "pause", "replay", "set_preset", "set_camera", "set_aspect", "direct_scene", "export_video", "send_to_video_studio"],
+  },
+  {
+    key: "google_flow",
+    label: "Google Flow Studio",
+    group: "workspace",
+    status: "healthy",
+    summary: "FLOW_ENGINE: ONLINE — Hybrid Veo Video & Imagen/Flux Frame Studio with Local Python Flow Bridge (127.0.0.1:8787), Gemini Helium prompt enhancer, free Canvas motion clips, 3D Assembly import, and Malayalam Video Studio JSON bridge.",
+    missingFeatures: [
+      "Cloud Veo/Nano Banana models require a paid Gemini API key or the local Python google-flow bridge at http://127.0.0.1:8787.",
+    ],
+    supportedActions: ["open", "set_prompt", "set_mode", "set_aspect", "set_camera", "enhance_prompt", "generate_video", "generate_frame", "import_cgi_prompt", "send_to_malayalam_studio"],
   },
   {
     key: "project_agent",

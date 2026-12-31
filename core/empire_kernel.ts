@@ -93,7 +93,14 @@ export class EmpireKernel extends EventEmitter {
 
   private constructor() {
     super();
-    this.bootPromise = this.executeBootSequence();
+    this.bootPromise = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.executeBootSequence().finally(resolve);
+      }, 250);
+      if (timer.unref) {
+        timer.unref();
+      }
+    });
   }
 
   public static getInstance(): EmpireKernel {

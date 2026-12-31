@@ -1,30 +1,15 @@
 import React, { useState, useEffect } from "react";
-import { Gamepad2, Hexagon } from "lucide-react";
-import { NormalAppHeader } from "./components/NormalAppHeader";
-import { WorkspaceSidebar, WorkspaceKey, WORKSPACE_ITEMS } from "./components/WorkspaceSidebar";
-import { SystemGuardianHub, HubSectionKey, AdvancedModuleKey } from "./components/SystemGuardianHub";
-import { NormalAppChat } from "./components/NormalAppChat";
+import { WorkspaceKey, WORKSPACE_ITEMS } from "./components/WorkspaceSidebar";
+import { HubSectionKey, AdvancedModuleKey } from "./components/SystemGuardianHub";
 import {
   UserSettings,
   DEFAULT_USER_SETTINGS,
   loadCachedSettings,
   saveCachedSettings,
 } from "./components/NormalAppSettings";
-import { AppBuilderTab } from "./components/studio/AppBuilderTab";
-import { DesignHelperTab } from "./components/studio/DesignHelperTab";
-import { TradingAssistantTab } from "./components/studio/TradingAssistantTab";
-import { VideoToolsTab } from "./components/studio/VideoToolsTab";
-import { VideoCharacterStudio } from "./components/VideoCharacterStudio";
-import { GameCanvasEngine } from "./components/GameCanvasEngine";
-import { SecondBrainDashboard } from "./interface/SecondBrainDashboard";
-import { InOsInstructionConsole } from "./components/InOsInstructionConsole";
-import { VoiceCommandOverlay } from "./components/VoiceCommandOverlay";
-import { ConsentModal } from "./components/ConsentModal";
-import { ErrorBoundary } from "./components/ErrorBoundary";
 import { CyberpunkDesktopOs } from "./components/CyberpunkDesktopOs";
 import { GuardianProvider, useGuardian } from "./guardian/GuardianContext";
 import { AppHealthProvider, useAppHealth } from "./context/AppHealthContext";
-import { GuardianApprovalBanner } from "./components/guardian/GuardianApprovalBanner";
 import { systemPowerMonitor, PowerState } from "./power/system_power_monitor";
 import { MasterPlan, PlanStep, UserConsentRequest, TelemetryData } from "./types/empire";
 
@@ -46,6 +31,8 @@ export type EmpireTabKey =
   | "mobile_simulator"
   | "project_agent"
   | "arch_studio_3d"
+  | "cgi_assembly_studio"
+  | "google_flow"
   | "hybrid_backend"
   | "netsec"
   | "dock_demo"

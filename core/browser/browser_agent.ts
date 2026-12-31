@@ -6,7 +6,9 @@
  * DOM inspection, screenshot capture, form submission, and safe-browsing SSRF defense.
  */
 
-import { chromium, Browser, BrowserContext, Page } from "playwright";
+type Browser = any;
+type BrowserContext = any;
+type Page = any;
 import path from "path";
 import fs from "fs";
 
@@ -68,6 +70,8 @@ export class BrowserAgent {
     if (!this.browser) {
       this.isInitializing = true;
       try {
+        const pwPkg = "playwright";
+        const { chromium } = await import(/* @vite-ignore */ pwPkg);
         this.browser = await chromium.launch({
           headless: true,
           args: [
